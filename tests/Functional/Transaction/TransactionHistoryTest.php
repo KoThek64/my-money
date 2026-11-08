@@ -19,7 +19,6 @@ use Symfony\Component\Uid\Uuid;
 /**
  * F09 — historique mensuel : navigation, filtre, retour après saisie et affichage.
  */
-#[Group('todo')]
 final class TransactionHistoryTest extends WebTestCase
 {
     use ClockSensitiveTrait;

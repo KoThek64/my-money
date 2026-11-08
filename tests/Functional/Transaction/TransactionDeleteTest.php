@@ -10,8 +10,10 @@ use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -20,6 +22,8 @@ use Symfony\Component\Uid\Uuid;
  */
 final class TransactionDeleteTest extends WebTestCase
 {
+    use ClockSensitiveTrait;
+
     private KernelBrowser $client;
 
     private Uuid $transactionId;
@@ -105,6 +109,19 @@ final class TransactionDeleteTest extends WebTestCase
 
         self::assertResponseRedirects();
         self::assertNotNull($this->deletedAt());
+    }
+
+    /**
+     * La purge à 30 jours part de cette date : elle doit venir de l'horloge de l'application.
+     */
+    #[Group('todo')]
+    public function testDeletionDateComesFromTheClock(): void
+    {
+        self::mockTime('2026-03-12 08:30:00');
+
+        $this->delete('POST', ['_token' => 'csrf-token']);
+
+        self::assertSame('2026-03-12 08:30:00', $this->deletedAt());
     }
 
     public function testGetIsRefused(): void

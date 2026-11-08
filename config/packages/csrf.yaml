@@ -11,3 +11,4 @@ framework:
             - logout
             - delete-category
             - delete-transaction
+            - restore-transaction

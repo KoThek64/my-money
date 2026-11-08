@@ -14,7 +14,6 @@ use App\Model\MonthHistory;
 use App\Service\Transaction\TransactionHistoryService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
@@ -22,7 +21,6 @@ use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 /**
  * F09 / RG-3b — historique mensuel : transactions du mois, totaux, regroupement par jour.
  */
-#[Group('todo')]
 final class TransactionHistoryServiceTest extends KernelTestCase
 {
     use ClockSensitiveTrait;
