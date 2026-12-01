@@ -10,7 +10,6 @@ use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Routing\RouterInterface;
 
@@ -76,6 +75,7 @@ final class SmokeTest extends WebTestCase
         yield 'saisie (dépense par défaut)' => ['/transaction/create'];
         yield 'saisie d\'un revenu' => ['/transaction/create/revenu'];
         yield 'modification d\'une transaction' => ['/transaction/edit/%2$s'];
+        yield 'corbeille' => ['/trash'];
     }
 
     /**
@@ -119,14 +119,5 @@ final class SmokeTest extends WebTestCase
         $client->request('GET', \sprintf($uri, $category->getId(), $transaction->getId()));
 
         self::assertResponseIsSuccessful();
-    }
-
-    /**
-     * À replier dans pages() une fois la corbeille codée (#6).
-     */
-    #[Group('todo')]
-    public function testTrashPageResponds(): void
-    {
-        $this->testPageRespondsForALoggedInUser('/trash');
     }
 }

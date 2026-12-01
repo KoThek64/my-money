@@ -19,7 +19,6 @@ use Symfony\Component\Uid\Uuid;
 /**
  * RG-7 — écran Corbeille et restauration : POST uniquement, avec jeton CSRF, ses transactions seulement.
  */
-#[Group('todo')]
 final class TrashTest extends WebTestCase
 {
     use ClockSensitiveTrait;
@@ -52,6 +51,8 @@ final class TrashTest extends WebTestCase
         $this->active = $this->transaction($groceries, 'Boulangerie');
         $this->bobsTrashed = $this->transaction($bobsGroceries, 'Courses de Bob', '2026-09-12 10:00:00');
 
+        // Comme en production : la requête relit la base, pas les entités créées ci-dessus.
+        $this->entityManager()->clear();
         $this->client->loginUser($this->alice);
     }
 

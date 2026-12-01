@@ -10,7 +10,6 @@ use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
@@ -114,7 +113,6 @@ final class TransactionDeleteTest extends WebTestCase
     /**
      * La purge à 30 jours part de cette date : elle doit venir de l'horloge de l'application.
      */
-    #[Group('todo')]
     public function testDeletionDateComesFromTheClock(): void
     {
         self::mockTime('2026-03-12 08:30:00');

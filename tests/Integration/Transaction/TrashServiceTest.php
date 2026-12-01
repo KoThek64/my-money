@@ -14,7 +14,6 @@ use App\Service\Transaction\TransactionHistoryService;
 use App\Service\Transaction\TrashService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
@@ -23,7 +22,6 @@ use Symfony\Component\Uid\Uuid;
 /**
  * RG-7 — corbeille : liste, restauration et purge au-delà de 30 jours calendaires.
  */
-#[Group('todo')]
 final class TrashServiceTest extends KernelTestCase
 {
     use ClockSensitiveTrait;
@@ -208,6 +206,31 @@ final class TrashServiceTest extends KernelTestCase
         self::assertSame($daysLeft, $trash[0]->daysLeft, 'Jours avant la purge.');
     }
 
+    /**
+     * Même si la purge a du retard : le 16/08 est le dernier jour récupérable.
+     */
+    public function testListHidesExpiredTransactionsEvenBeforeThePurge(): void
+    {
+        $this->transaction('Supprimée le 15/08 à 23 h 59', '2026-08-15 23:59:00');
+        $this->transaction('Supprimée le 16/08 à minuit', '2026-08-16 00:00:00');
+
+        self::assertSame(['Supprimée le 16/08 à minuit'], self::labels($this->list()));
+    }
+
+    public function testListKeepsTheDeletionTime(): void
+    {
+        $id = $this->transaction('Carrefour', '2026-09-14 10:00:00');
+
+        $trash = $this->list();
+        self::assertCount(1, $trash);
+        $this->entityManager->flush();
+
+        self::assertSame('2026-09-14 10:00:00', $this->entityManager->getConnection()->fetchOne(
+            'SELECT deleted_at FROM transaction WHERE id = ?',
+            [(string) $id],
+        ));
+    }
+
     public function testListLeavesTheTrashHiddenEverywhereElse(): void
     {
         $id = $this->transaction('Carrefour', '2026-09-14 10:00:00');
@@ -218,9 +241,9 @@ final class TrashServiceTest extends KernelTestCase
         self::assertNull($this->entityManager->find(Transaction::class, $id));
     }
 
-    public function testFindTrashedReturnsTheTrashedTransaction(): void
+    public function testFindTrashedReturnsTheTransactionUntilTheLastDay(): void
     {
-        $id = $this->transaction('Carrefour', '2026-09-14 10:00:00');
+        $id = $this->transaction('Carrefour', '2026-08-16 00:00:00');
         $this->entityManager->clear();
 
         self::assertSame('Carrefour', $this->service->findTrashed($id)?->getLabel());
@@ -233,20 +256,36 @@ final class TrashServiceTest extends KernelTestCase
     {
         yield 'transaction active' => ['active'];
         yield 'corbeille de Bob' => ['bob'];
+        yield 'expirée, pas encore purgée' => ['expired'];
         yield 'identifiant inconnu' => ['unknown'];
     }
 
     #[DataProvider('notInTheTrash')]
     public function testFindTrashedIgnoresWhatIsNotInTheTrash(string $case): void
     {
+        // Toujours une transaction récupérable : elle ne doit pas être renvoyée à la place.
+        $this->transaction('Pharmacie', '2026-09-14 10:00:00');
+
         $id = match ($case) {
             'active' => $this->transaction('Boulangerie'),
             'bob' => $this->transaction('Courses de Bob', '2026-09-14 10:00:00', $this->bobsGroceries),
+            'expired' => $this->transaction('Carrefour', '2026-08-15 23:59:00'),
             default => Uuid::v7(),
         };
         $this->entityManager->clear();
 
         self::assertNull($this->service->findTrashed($id));
+    }
+
+    public function testFindTrashedLeavesTheTrashHiddenEverywhereElse(): void
+    {
+        $id = $this->transaction('Carrefour', '2026-09-14 10:00:00');
+        $this->entityManager->clear();
+
+        self::assertInstanceOf(Transaction::class, $this->service->findTrashed($id));
+        $this->entityManager->clear();
+
+        self::assertNull($this->entityManager->find(Transaction::class, $id));
     }
 
     public function testRestoredTransactionCountsAgainInTheMonth(): void
@@ -297,5 +336,15 @@ final class TrashServiceTest extends KernelTestCase
         self::assertSame(2, $this->purgeAsCommand());
         self::assertFalse($this->exists($alices));
         self::assertFalse($this->exists($bobs));
+    }
+
+    public function testPurgeLeavesTheTrashHiddenEverywhereElse(): void
+    {
+        $id = $this->transaction('Carrefour', '2026-09-14 10:00:00');
+
+        $this->purgeAsCommand();
+
+        self::assertTrue($this->exists($id));
+        self::assertNull($this->entityManager->find(Transaction::class, $id));
     }
 }
