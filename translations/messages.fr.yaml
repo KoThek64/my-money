@@ -72,3 +72,10 @@ enum:
         depense_globale: Dépense globale
         depense_categorie: Dépense catégorie
         epargne: Épargne
+
+trash:
+    purge:
+        result: '{0} Aucune transaction purgée|{1} Une transaction purgée|]1,Inf[ %count% transactions purgées'
+    restore:
+        flash:
+            success: 'Transaction restaurée'

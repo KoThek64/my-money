@@ -8,7 +8,10 @@ use App\Entity\Transaction;
 use App\Enum\MovementKindEnum;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
+use Symfony\Bridge\Doctrine\Types\UuidType;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * @extends ServiceEntityRepository<Transaction>
@@ -18,6 +21,21 @@ class TransactionRepository extends ServiceEntityRepository
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, Transaction::class);
+    }
+
+    /**
+     * @return list<Transaction>
+     */
+    private function fetchIncludingTrashed(QueryBuilder $qb): array
+    {
+        $filters = $this->getEntityManager()->getFilters();
+        $filters->disable('soft_delete');
+
+        try {
+            return $qb->getQuery()->getResult();
+        } finally {
+            $filters->enable('soft_delete');
+        }
     }
 
     /**
@@ -40,5 +58,46 @@ class TransactionRepository extends ServiceEntityRepository
             ->addOrderBy('t.createdAt', 'DESC');
 
         return $qb->getQuery()->getResult();
+    }
+
+    /**
+     * @return list<Transaction>
+     */
+    public function findTrashedSince(\DateTimeImmutable $since): array
+    {
+        $qb = $this->createQueryBuilder('t')
+            ->where('t.deletedAt >= :since')
+            ->setParameter('since', $since, Types::DATETIME_IMMUTABLE)
+            ->orderBy('t.deletedAt', 'DESC');
+
+        return $this->fetchIncludingTrashed($qb);
+    }
+
+    public function findOneTrashedSince(Uuid $id, \DateTimeImmutable $since): ?Transaction
+    {
+        $qb = $this->createQueryBuilder('t')
+            ->where('t.id = :id')
+            ->andWhere('t.deletedAt >= :since')
+            ->setParameter('id', $id, UuidType::NAME)
+            ->setParameter('since', $since, Types::DATETIME_IMMUTABLE);
+
+        return $this->fetchIncludingTrashed($qb)[0] ?? null;
+    }
+
+    public function deleteTrashedBefore(\DateTimeImmutable $limit): int
+    {
+        $qb = $this->createQueryBuilder('t')
+            ->delete()
+            ->where('t.deletedAt < :limit')
+            ->setParameter('limit', $limit, Types::DATETIME_IMMUTABLE);
+
+        $filters = $this->getEntityManager()->getFilters();
+        $filters->disable('soft_delete');
+
+        try {
+            return $qb->getQuery()->execute();
+        } finally {
+            $filters->enable('soft_delete');
+        }
     }
 }

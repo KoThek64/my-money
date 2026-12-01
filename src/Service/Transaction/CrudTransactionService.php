@@ -6,18 +6,20 @@ namespace App\Service\Transaction;
 
 use App\Entity\Transaction;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Clock\ClockInterface;
 
 readonly class CrudTransactionService
 {
     public function __construct(
         private EntityManagerInterface $em,
+        private ClockInterface $clock,
     ) {
     }
 
     public function prepare(): Transaction
     {
         $transaction = new Transaction();
-        $transaction->setDate(new \DateTimeImmutable());
+        $transaction->setDate($this->clock->now());
 
         return $transaction;
     }
@@ -35,7 +37,7 @@ readonly class CrudTransactionService
 
     public function delete(Transaction $transaction): void
     {
-        $transaction->setDeletedAt(new \DateTimeImmutable());
+        $transaction->setDeletedAt($this->clock->now());
         $this->em->flush();
     }
 }
