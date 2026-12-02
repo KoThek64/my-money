@@ -5,15 +5,17 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Database;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Uid\Uuid;
 
 /**
  * Verrouille en base les garanties qu'un `make:migration` à l'aveugle ferait sauter :
- * CHECK amount > 0, CASCADE des FK user_id, SET NULL / RESTRICT des autres FK, unicité des objectifs.
+ * CHECK amount > 0 et jour de 1 à 31, CASCADE des FK user_id, SET NULL / RESTRICT des autres FK, unicité des objectifs.
  */
 final class DatabaseHardeningTest extends KernelTestCase
 {
@@ -209,13 +211,13 @@ final class DatabaseHardeningTest extends KernelTestCase
         self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM category'));
     }
 
-    private function insertRecurrence(Connection $connection, string $userId, string $categoryId): string
+    private function insertRecurrence(Connection $connection, string $userId, string $categoryId, int $dayOfMonth = 5): string
     {
         $id = Uuid::v7()->toRfc4122();
 
         $connection->executeStatement(
             'INSERT INTO recurrence (id, user_id, category_id, amount, label, day_of_month, created_at) VALUES (?, ?, ?, ?, ?, ?, NOW())',
-            [$id, $userId, $categoryId, 75_000, 'Loyer', 5],
+            [$id, $userId, $categoryId, 75_000, 'Loyer', $dayOfMonth],
         );
 
         return $id;
@@ -231,6 +233,53 @@ final class DatabaseHardeningTest extends KernelTestCase
         );
 
         return $id;
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function invalidDayProvider(): iterable
+    {
+        yield 'jour 0' => [0];
+        yield 'jour 32' => [32];
+    }
+
+    /**
+     * RG-5 — la base refuse un jour impossible, même si l'appli se trompe.
+     */
+    #[Group('todo')]
+    #[DataProvider('invalidDayProvider')]
+    public function testRecurrenceDayOutOfRangeIsRefused(int $dayOfMonth): void
+    {
+        $connection = self::connection();
+        $connection->executeStatement('DELETE FROM "user"');
+        $userId = $this->insertUser($connection);
+        $categoryId = $this->insertCategory($connection, $userId);
+
+        try {
+            $this->insertRecurrence($connection, $userId, $categoryId, $dayOfMonth);
+            self::fail(\sprintf('La base a accepté le jour %d.', $dayOfMonth));
+        } catch (DriverException $exception) {
+            // 23514 : violation d'un CHECK dans PostgreSQL.
+            self::assertSame('23514', $exception->getSQLState());
+        }
+    }
+
+    /**
+     * Pendant du test précédent : le CHECK ne doit pas être trop strict.
+     */
+    #[Group('todo')]
+    public function testRecurrenceDayBoundsAreAccepted(): void
+    {
+        $connection = self::connection();
+        $connection->executeStatement('DELETE FROM "user"');
+        $userId = $this->insertUser($connection);
+        $categoryId = $this->insertCategory($connection, $userId);
+
+        $this->insertRecurrence($connection, $userId, $categoryId, 1);
+        $this->insertRecurrence($connection, $userId, $categoryId, 31);
+
+        self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM recurrence'));
     }
 
     /**

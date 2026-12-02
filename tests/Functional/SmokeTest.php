@@ -10,6 +10,7 @@ use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Routing\RouterInterface;
 
@@ -119,5 +120,25 @@ final class SmokeTest extends WebTestCase
         $client->request('GET', \sprintf($uri, $category->getId(), $transaction->getId()));
 
         self::assertResponseIsSuccessful();
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function recurrencePages(): iterable
+    {
+        yield 'liste des récurrences' => ['/recurrence'];
+        yield 'récurrence (dépense par défaut)' => ['/recurrence/create'];
+        yield 'récurrence de revenu' => ['/recurrence/create/revenu'];
+    }
+
+    /**
+     * À replier dans pages() une fois l'étape 1 des récurrences codée (#7).
+     */
+    #[Group('todo')]
+    #[DataProvider('recurrencePages')]
+    public function testRecurrencePageResponds(string $uri): void
+    {
+        $this->testPageRespondsForALoggedInUser($uri);
     }
 }
