@@ -100,4 +100,23 @@ class TransactionRepository extends ServiceEntityRepository
             $filters->enable('soft_delete');
         }
     }
+
+    /**
+     * @return list<string>
+     */
+    public function findRecurrenceIdsWithOccurrenceBetween(\DateTimeImmutable $from, \DateTimeImmutable $to): array
+    {
+        $ids = $this->createQueryBuilder('t')
+            ->select('IDENTITY(t.recurrence)')
+            ->distinct()
+            ->where('t.date BETWEEN :from AND :to')
+            ->setParameter('from', $from, Types::DATE_IMMUTABLE)
+            ->setParameter('to', $to, Types::DATE_IMMUTABLE)
+            ->andWhere('t.recurrence IS NOT NULL')
+            ->getQuery()->getSingleColumnResult();
+
+        $toString = static fn (mixed $value): string => is_string($value) ? $value : throw new \LogicException();
+
+        return array_values(array_map($toString, $ids));
+    }
 }

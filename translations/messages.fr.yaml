@@ -65,6 +65,9 @@ recurrence:
             placeholder: Choisis une catégorie
         day_of_month:
             label: Jour dans le mois
+    generate:
+        result: '{0} Aucune transaction générée|{1} Une transaction générée|]1,Inf[ %count% transactions générées'
+        locked: La génération des récurrences est déjà en cours
 
 login:
     title: Connexion

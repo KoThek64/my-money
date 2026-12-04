@@ -30,4 +30,15 @@ class RecurrenceRepository extends ServiceEntityRepository
             ->addSelect('c')
             ->getQuery()->getResult();
     }
+
+    /**
+     * @return list<Recurrence>
+     */
+    public function findGeneratable(): array
+    {
+        return $this->createQueryBuilder('r')
+            ->where('r.stoppedAt IS NULL')
+            ->andWhere('r.lastGeneratedMonth IS NOT NULL')
+            ->getQuery()->getResult();
+    }
 }

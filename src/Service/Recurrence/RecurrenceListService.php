@@ -9,11 +9,16 @@ use App\Enum\MovementKindEnum;
 use App\Model\ActiveRecurrence;
 use App\Model\RecurrenceList;
 use App\Repository\RecurrenceRepository;
+use App\Repository\TransactionRepository;
+use Symfony\Component\Clock\ClockInterface;
 
 readonly class RecurrenceListService
 {
     public function __construct(
         private RecurrenceRepository $repository,
+        private TransactionRepository $transactionRepository,
+        private ClockInterface $clock,
+        private OccurrenceDateService $occurrenceDateService,
     ) {
     }
 
@@ -23,16 +28,9 @@ readonly class RecurrenceListService
     private function nextDate(Recurrence $recurrence): \DateTimeImmutable
     {
         $lastMonth = $recurrence->getLastGeneratedMonth() ?? throw new \LogicException();
-        $day = $recurrence->getDayOfMonth() ?? throw new \LogicException();
-
         $nextMonth = new \DateTimeImmutable($lastMonth.'-01')->modify('+1 month');
-        $lastDay = (int) $nextMonth->format('t');
 
-        return $nextMonth->setDate(
-            (int) $nextMonth->format('Y'),
-            (int) $nextMonth->format('n'),
-            min($day, $lastDay)
-        );
+        return $this->occurrenceDateService->occurrenceDateIn($recurrence, $nextMonth);
     }
 
     public function list(): RecurrenceList
@@ -44,6 +42,12 @@ readonly class RecurrenceListService
         $incomesTotal = 0;
         $expensesTotal = 0;
 
+        $now = $this->clock->now();
+        $firstDay = $now->modify('first day of this month');
+        $lastDay = $now->modify('last day of this month');
+
+        $ids = array_flip($this->transactionRepository->findRecurrenceIdsWithOccurrenceBetween($firstDay, $lastDay));
+
         foreach ($this->repository->findAllOrderedByDay() as $recurrence) {
             if ($recurrence->getStoppedAt() instanceof \DateTimeImmutable) {
                 $stopped[] = $recurrence;
@@ -52,7 +56,8 @@ readonly class RecurrenceListService
 
             $activeRecurrence = new ActiveRecurrence(
                 $recurrence,
-                $this->nextDate($recurrence)
+                $this->nextDate($recurrence),
+                isset($ids[(string) $recurrence->getId()])
             );
 
             $category = $recurrence->getCategory() ?? throw new \LogicException();
