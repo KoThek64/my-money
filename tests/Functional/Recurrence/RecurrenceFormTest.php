@@ -9,7 +9,6 @@ use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
@@ -19,7 +18,6 @@ use Symfony\Component\Uid\Uuid;
 /**
  * F03 / RG-1 / RG-2 / RG-4 / RG-5 — création d'une récurrence.
  */
-#[Group('todo')]
 final class RecurrenceFormTest extends WebTestCase
 {
     use ClockSensitiveTrait;

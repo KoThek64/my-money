@@ -14,7 +14,6 @@ use App\Model\RecurrenceList;
 use App\Service\Recurrence\RecurrenceListService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
@@ -22,7 +21,6 @@ use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 /**
  * F03 / RG-5 — liste des récurrences : revenus, dépenses, totaux mensuels, prochaine date, arrêtées à part.
  */
-#[Group('todo')]
 final class RecurrenceListServiceTest extends KernelTestCase
 {
     use ClockSensitiveTrait;
@@ -202,7 +200,7 @@ final class RecurrenceListServiceTest extends KernelTestCase
     public function testEachListIsSortedByDayThenLabel(): void
     {
         // Enregistrées dans le désordre ; le 10 doit suivre le 5 (tri numérique, pas alphabétique).
-        foreach ([['Assurance', 10], ['Netflix', 5], ['Loyer', 5]] as [$label, $day]) {
+        foreach ([['Assurance', 10], ['Netflix', 5], ['Loyer', 5], ['Box', 10]] as [$label, $day]) {
             $this->recurrence($label, dayOfMonth: $day);
             $this->recurrence($label, $this->salary, dayOfMonth: $day);
             $this->recurrence($label, dayOfMonth: $day, stopped: true);
@@ -210,7 +208,7 @@ final class RecurrenceListServiceTest extends KernelTestCase
 
         $list = $this->list();
 
-        $expected = ['Loyer', 'Netflix', 'Assurance'];
+        $expected = ['Loyer', 'Netflix', 'Assurance', 'Box'];
         self::assertSame($expected, self::labels($list->expenses));
         self::assertSame($expected, self::labels($list->incomes));
         self::assertSame($expected, self::stoppedLabels($list->stopped));

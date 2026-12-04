@@ -9,7 +9,6 @@ use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Uid\Uuid;
 
@@ -247,7 +246,6 @@ final class DatabaseHardeningTest extends KernelTestCase
     /**
      * RG-5 — la base refuse un jour impossible, même si l'appli se trompe.
      */
-    #[Group('todo')]
     #[DataProvider('invalidDayProvider')]
     public function testRecurrenceDayOutOfRangeIsRefused(int $dayOfMonth): void
     {
@@ -268,7 +266,6 @@ final class DatabaseHardeningTest extends KernelTestCase
     /**
      * Pendant du test précédent : le CHECK ne doit pas être trop strict.
      */
-    #[Group('todo')]
     public function testRecurrenceDayBoundsAreAccepted(): void
     {
         $connection = self::connection();

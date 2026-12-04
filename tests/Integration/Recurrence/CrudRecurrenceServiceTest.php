@@ -11,14 +11,12 @@ use App\Enum\MovementKindEnum;
 use App\Service\Recurrence\CrudRecurrenceService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 
 /**
  * RG-5 — à la création, lastGeneratedMonth est le dernier mois déjà traité : rien n'est rattrapé.
  */
-#[Group('todo')]
 final class CrudRecurrenceServiceTest extends KernelTestCase
 {
     use ClockSensitiveTrait;
