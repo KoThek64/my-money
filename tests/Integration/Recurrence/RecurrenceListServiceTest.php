@@ -7,6 +7,7 @@ namespace App\Tests\Integration\Recurrence;
 use App\Doctrine\Filter\OwnerFilter;
 use App\Entity\Category;
 use App\Entity\Recurrence;
+use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use App\Model\ActiveRecurrence;
@@ -91,7 +92,7 @@ final class RecurrenceListServiceTest extends KernelTestCase
         int $dayOfMonth = 5,
         string $lastGeneratedMonth = '2026-09',
         bool $stopped = false,
-    ): void {
+    ): Recurrence {
         $category ??= $this->rent;
 
         $recurrence = new Recurrence()
@@ -105,6 +106,20 @@ final class RecurrenceListServiceTest extends KernelTestCase
             $recurrence->setStoppedAt(new \DateTimeImmutable('2026-09-01 10:00:00'));
         }
         $this->entityManager->persist($recurrence);
+        $this->entityManager->flush();
+
+        return $recurrence;
+    }
+
+    private function occurrence(Recurrence $recurrence, string $date): void
+    {
+        $this->entityManager->persist(new Transaction()
+            ->setUser($recurrence->getUser())
+            ->setCategory($recurrence->getCategory())
+            ->setRecurrence($recurrence)
+            ->setAmount($recurrence->getAmount())
+            ->setLabel($recurrence->getLabel())
+            ->setDate(new \DateTimeImmutable($date)));
         $this->entityManager->flush();
     }
 
@@ -260,5 +275,70 @@ final class RecurrenceListServiceTest extends KernelTestCase
         self::assertSame([], $list->stopped);
         self::assertSame(0, $list->incomesTotal);
         self::assertSame(0, $list->expensesTotal);
+    }
+
+    /**
+     * @return iterable<string, array{int, string, list<string>, bool}>
+     */
+    public static function badges(): iterable
+    {
+        yield 'occurrence générée ce mois-ci' => [5, '2026-09', ['2026-08-05', '2026-09-05'], true];
+        yield 'jour pas encore atteint' => [20, '2026-08', ['2026-08-20'], false];
+        // lastGeneratedMonth vaut le mois courant, mais rien n'a été généré : il ne prouve rien.
+        yield 'créée après son jour' => [10, '2026-09', [], false];
+        yield 'commande pas encore passée ce mois-ci' => [5, '2026-08', ['2026-08-05'], false];
+    }
+
+    /**
+     * Choix 6 — badge GÉNÉRÉE : une occurrence de cette récurrence existe dans le mois courant.
+     *
+     * @param list<string> $occurrences
+     */
+    #[DataProvider('badges')]
+    public function testGeneratedThisMonthReflectsAnExistingOccurrence(int $dayOfMonth, string $lastGeneratedMonth, array $occurrences, bool $expected): void
+    {
+        $recurrence = $this->recurrence('Loyer', dayOfMonth: $dayOfMonth, lastGeneratedMonth: $lastGeneratedMonth);
+        foreach ($occurrences as $date) {
+            $this->occurrence($recurrence, $date);
+        }
+
+        $expenses = $this->list()->expenses;
+
+        self::assertCount(1, $expenses);
+        self::assertSame($expected, $expenses[0]->generatedThisMonth);
+    }
+
+    public function testOccurrenceOfAnotherRecurrenceDoesNotCount(): void
+    {
+        $generated = $this->recurrence('Loyer', dayOfMonth: 5);
+        $this->recurrence('Loyer', dayOfMonth: 5);
+        $this->occurrence($generated, '2026-09-05');
+
+        $badges = array_map(
+            static fn (ActiveRecurrence $item): bool => $item->generatedThisMonth,
+            $this->list()->expenses,
+        );
+
+        self::assertEqualsCanonicalizing([true, false], $badges);
+    }
+
+    /**
+     * Une saisie manuelle n'a pas de récurrence : même libellé et même catégorie, elle ne compte pas.
+     */
+    public function testManualTransactionDoesNotCount(): void
+    {
+        $this->recurrence('Loyer', dayOfMonth: 5);
+        $this->entityManager->persist(new Transaction()
+            ->setUser($this->alice)
+            ->setCategory($this->rent)
+            ->setAmount(1000)
+            ->setLabel('Loyer')
+            ->setDate(new \DateTimeImmutable('2026-09-05')));
+        $this->entityManager->flush();
+
+        $expenses = $this->list()->expenses;
+
+        self::assertCount(1, $expenses);
+        self::assertFalse($expenses[0]->generatedThisMonth);
     }
 }
