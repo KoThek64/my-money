@@ -34,3 +34,19 @@ transaction:
         length: 'Merci de ne pas dépasser {{ limit }} caractères'
     date:
         not_null: Merci de saisir une date
+recurrence:
+    amount:
+        invalid: Le montant saisi n'est pas valide
+        not_null: Merci de saisir un montant
+        positive: Merci de saisir un montant positif
+        less_than_or_equal: Merci de saisir un montant plus petit ou égal à 21 474 836,47 €
+    category:
+        not_null: Merci de choisir une catégorie
+    label:
+        not_blank: Merci de saisir un libellé
+        too_long: 'Merci de ne pas dépasser {{ limit }} caractères'
+    day_of_month:
+        not_null: Merci de saisir un numéro de jour
+        not_in_range: 'Merci de saisir un numéro de jour compris entre {{ min }} et {{ max }}'
+        form:
+            invalid_message: Merci de rentrer un jour du mois valide

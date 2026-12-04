@@ -56,6 +56,16 @@ transaction:
             label: Catégorie
             placeholder: Choisis une catégorie
 
+recurrence:
+    form:
+        amount: Montant
+        label: Libellé
+        category:
+            label: Catégorie
+            placeholder: Choisis une catégorie
+        day_of_month:
+            label: Jour dans le mois
+
 login:
     title: Connexion
     email: Email

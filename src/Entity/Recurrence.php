@@ -8,6 +8,7 @@ use App\Trait\Timestampable;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Component\Uid\Uuid;
+use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: RecurrenceRepository::class)]
 #[ORM\Index(columns: ['user_id'])]
@@ -28,15 +29,23 @@ class Recurrence implements OwnedByUser
 
     #[ORM\ManyToOne]
     #[ORM\JoinColumn(nullable: false)]
+    #[Assert\NotNull(message: 'recurrence.category.not_null')]
     private ?Category $category = null;
 
     #[ORM\Column]
+    #[Assert\NotNull(message: 'recurrence.amount.not_null')]
+    #[Assert\Positive(message: 'recurrence.amount.positive')]
+    #[Assert\LessThanOrEqual(value: 2147483647, message: 'recurrence.amount.less_than_or_equal')]
     private ?int $amount = null;
 
     #[ORM\Column(length: 120)]
+    #[Assert\NotBlank(message: 'recurrence.label.not_blank')]
+    #[Assert\Length(max: 120, maxMessage: 'recurrence.label.too_long')]
     private ?string $label = null;
 
     #[ORM\Column]
+    #[Assert\NotNull(message: 'recurrence.day_of_month.not_null')]
+    #[Assert\Range(notInRangeMessage: 'recurrence.day_of_month.not_in_range', min: 1, max: 31)]
     private ?int $dayOfMonth = null;
 
     /**
@@ -82,7 +91,7 @@ class Recurrence implements OwnedByUser
         return $this->amount;
     }
 
-    public function setAmount(int $amount): static
+    public function setAmount(?int $amount): static
     {
         $this->amount = $amount;
 
@@ -94,7 +103,7 @@ class Recurrence implements OwnedByUser
         return $this->label;
     }
 
-    public function setLabel(string $label): static
+    public function setLabel(?string $label): static
     {
         $this->label = $label;
 
@@ -106,7 +115,7 @@ class Recurrence implements OwnedByUser
         return $this->dayOfMonth;
     }
 
-    public function setDayOfMonth(int $dayOfMonth): static
+    public function setDayOfMonth(?int $dayOfMonth): static
     {
         $this->dayOfMonth = $dayOfMonth;
 

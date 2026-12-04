@@ -17,4 +17,17 @@ class RecurrenceRepository extends ServiceEntityRepository
     {
         parent::__construct($registry, Recurrence::class);
     }
+
+    /**
+     * @return list<Recurrence>
+     */
+    public function findAllOrderedByDay(): array
+    {
+        return $this->createQueryBuilder('r')
+            ->orderBy('r.dayOfMonth')
+            ->addOrderBy('r.label')
+            ->join('r.category', 'c')
+            ->addSelect('c')
+            ->getQuery()->getResult();
+    }
 }
