@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Tests\Functional\Recurrence;
 
 use App\Entity\Category;
+use App\Entity\Recurrence;
+use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
@@ -16,7 +19,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
- * F03 / RG-1 / RG-2 / RG-4 / RG-5 — création d'une récurrence.
+ * F03 / RG-1 / RG-2 / RG-4 / RG-5 — création d'une récurrence ; RG-6c — modification.
  */
 final class RecurrenceFormTest extends WebTestCase
 {
@@ -338,5 +341,266 @@ final class RecurrenceFormTest extends WebTestCase
         $this->client->request('GET', '/recurrence/create/epargne');
 
         self::assertResponseStatusCodeSame(404);
+    }
+
+    /**
+     * Récurrence d'Alice au 5, montant 700 €, déjà générée pour septembre.
+     */
+    private function createRecurrence(?Uuid $category = null, bool $stopped = false): Uuid
+    {
+        $entityManager = $this->entityManager();
+        $categoryReference = $entityManager->getReference(Category::class, $category ?? $this->rent);
+
+        $recurrence = new Recurrence()
+            ->setUser($entityManager->getReference(User::class, $this->user->getId()))
+            ->setCategory($categoryReference)
+            ->setAmount(70000)
+            ->setLabel('Loyer')
+            ->setDayOfMonth(5)
+            ->setLastGeneratedMonth('2026-09')
+            ->setStoppedAt($stopped ? new \DateTimeImmutable('2026-06-01 08:00:00') : null);
+        $entityManager->persist($recurrence);
+        $entityManager->flush();
+        $entityManager->clear();
+
+        $id = $recurrence->getId();
+        self::assertInstanceOf(Uuid::class, $id);
+
+        return $id;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function recurrenceRow(Uuid $id): array
+    {
+        $row = $this->entityManager()->getConnection()->fetchAssociative(
+            'SELECT amount, label, day_of_month, category_id, user_id, last_generated_month, stopped_at FROM recurrence WHERE id = ?',
+            [(string) $id],
+        );
+        self::assertIsArray($row);
+
+        return $row;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function untouched(?Uuid $category = null, ?string $stoppedAt = null): array
+    {
+        return [
+            'amount' => 70000,
+            'label' => 'Loyer',
+            'day_of_month' => 5,
+            'category_id' => (string) ($category ?? $this->rent),
+            'user_id' => (string) $this->user->getId(),
+            'last_generated_month' => '2026-09',
+            'stopped_at' => $stoppedAt,
+        ];
+    }
+
+    /**
+     * RG-6c — seule la règle change : propriétaire, mois traité et arrêt restent tels quels.
+     */
+    public function testValidEditUpdatesTheRuleOnly(): void
+    {
+        $id = $this->createRecurrence();
+        $newRent = $this->createCategory('Nouveau loyer');
+
+        $this->submit($this->fields([
+            'amount' => '820,00',
+            'label' => 'Loyer révisé',
+            'dayOfMonth' => '8',
+            'category' => (string) $newRent,
+        ]), '/recurrence/edit/'.$id);
+
+        self::assertResponseRedirects('/recurrence');
+        self::assertSame([
+            ...$this->untouched(),
+            'amount' => 82000,
+            'label' => 'Loyer révisé',
+            'day_of_month' => 8,
+            'category_id' => (string) $newRent,
+        ], $this->recurrenceRow($id));
+    }
+
+    /**
+     * RG-6c — l'historique réel n'est jamais réécrit.
+     */
+    public function testEditLeavesGeneratedOccurrencesUnchanged(): void
+    {
+        $id = $this->createRecurrence();
+        $entityManager = $this->entityManager();
+        $entityManager->persist(new Transaction()
+            ->setUser($entityManager->getReference(User::class, $this->user->getId()))
+            ->setCategory($entityManager->getReference(Category::class, $this->rent))
+            ->setRecurrence($entityManager->getReference(Recurrence::class, $id))
+            ->setAmount(70000)
+            ->setLabel('Loyer')
+            ->setDate(new \DateTimeImmutable('2026-09-05')));
+        $entityManager->flush();
+        $entityManager->clear();
+
+        $this->submit($this->fields([
+            'amount' => '820,00',
+            'label' => 'Loyer révisé',
+            'dayOfMonth' => '8',
+            'category' => (string) $this->createCategory('Nouveau loyer'),
+        ]), '/recurrence/edit/'.$id);
+
+        self::assertResponseRedirects('/recurrence');
+        self::assertSame(
+            [[
+                'amount' => 70000,
+                'label' => 'Loyer',
+                'date' => '2026-09-05',
+                'category_id' => (string) $this->rent,
+                'recurrence_id' => (string) $id,
+            ]],
+            $this->entityManager()->getConnection()->fetchAllAssociative(
+                'SELECT amount, label, date, category_id, recurrence_id FROM transaction',
+            ),
+        );
+    }
+
+    /**
+     * RG-4 — le type est celui de la catégorie actuelle : une récurrence de revenu reste un revenu.
+     */
+    public function testIncomeRecurrenceCanBeEdited(): void
+    {
+        $id = $this->createRecurrence($this->createCategory('Salaire', MovementKindEnum::REVENU));
+        $bonus = $this->createCategory('Prime', MovementKindEnum::REVENU);
+
+        $this->submit($this->fields(['category' => (string) $bonus]), '/recurrence/edit/'.$id);
+
+        self::assertResponseRedirects('/recurrence');
+        self::assertSame((string) $bonus, $this->recurrenceRow($id)['category_id']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidEdits(): iterable
+    {
+        // Les règles du formulaire sont testées à la création : ici, seulement « rien n'est modifié ».
+        yield 'catégorie de l\'autre type' => ['income'];
+        yield 'autre catégorie archivée' => ['archived'];
+        yield 'catégorie d\'un autre compte' => ['other-account'];
+        yield 'montant nul' => ['zero'];
+        yield 'libellé vide' => ['no-label'];
+        yield 'jour 32' => ['day-32'];
+    }
+
+    #[DataProvider('invalidEdits')]
+    public function testInvalidEditLeavesTheRecurrenceUntouched(string $scenario): void
+    {
+        $id = $this->createRecurrence();
+
+        $fields = match ($scenario) {
+            'income' => ['category' => (string) $this->createCategory('Salaire', MovementKindEnum::REVENU)],
+            'archived' => ['category' => (string) $this->createCategory('Ancienne salle de sport', archived: true)],
+            'other-account' => ['category' => (string) $this->createCategory('Loyer de Bob', owner: $this->createUser('bob@my-money.test'))],
+            'zero' => ['amount' => '0'],
+            'no-label' => ['label' => ''],
+            'day-32' => ['dayOfMonth' => '32'],
+            default => throw new \LogicException($scenario),
+        };
+
+        $this->submit($this->fields(['amount' => '820,00', ...$fields]), '/recurrence/edit/'.$id);
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame($this->untouched(), $this->recurrenceRow($id));
+    }
+
+    /**
+     * RG-4 — une récurrence garde sa catégorie archivée depuis : on doit pouvoir corriger le reste.
+     */
+    public function testArchivedCurrentCategoryCanBeKept(): void
+    {
+        $id = $this->createRecurrence();
+        $category = $this->entityManager()->find(Category::class, $this->rent);
+        self::assertInstanceOf(Category::class, $category);
+        $category->setArchivedAt(new \DateTimeImmutable('2026-09-01 09:00:00'));
+        $this->entityManager()->flush();
+        $this->entityManager()->clear();
+
+        $this->submit($this->fields(['amount' => '820,00']), '/recurrence/edit/'.$id);
+
+        self::assertResponseRedirects('/recurrence');
+        $row = $this->recurrenceRow($id);
+        self::assertSame(82000, $row['amount']);
+        self::assertSame((string) $this->rent, $row['category_id']);
+    }
+
+    /**
+     * RG-4 — en modification, le menu garde la catégorie actuelle même archivée, et rien d'autre en plus.
+     */
+    #[Group('template')]
+    public function testEditMenuOffersActiveCategoriesOfTheSameTypePlusTheCurrentOne(): void
+    {
+        $id = $this->createRecurrence();
+        $insurance = $this->createCategory('Assurance');
+        $salary = $this->createCategory('Salaire', MovementKindEnum::REVENU);
+        $archived = $this->createCategory('Ancienne salle de sport', archived: true);
+        $bobs = $this->createCategory('Loyer de Bob', owner: $this->createUser('bob@my-money.test'));
+        $category = $this->entityManager()->find(Category::class, $this->rent);
+        self::assertInstanceOf(Category::class, $category);
+        $category->setArchivedAt(new \DateTimeImmutable('2026-09-01 09:00:00'));
+        $this->entityManager()->flush();
+        $this->entityManager()->clear();
+
+        $crawler = $this->client->request('GET', '/recurrence/edit/'.$id);
+        self::assertResponseIsSuccessful();
+        $choices = $crawler->filter('select[name="recurrence[category]"] option, input[name="recurrence[category]"]');
+        $offered = array_values(array_filter(
+            $choices->each(static fn ($choice): string => (string) $choice->attr('value')),
+            static fn (string $value): bool => '' !== $value,
+        ));
+
+        self::assertEqualsCanonicalizing([(string) $this->rent, (string) $insurance], $offered);
+        self::assertNotContains((string) $salary, $offered);
+        self::assertNotContains((string) $archived, $offered);
+        self::assertNotContains((string) $bobs, $offered);
+    }
+
+    #[DataProvider('protectedFields')]
+    public function testProtectedFieldCannotBeSubmittedOnEdit(string $field, string $value): void
+    {
+        $id = $this->createRecurrence();
+
+        $this->submit($this->fields([$field => $value]), '/recurrence/edit/'.$id);
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame($this->untouched(), $this->recurrenceRow($id));
+    }
+
+    /**
+     * CSRF — une page tierce ne peut pas modifier une récurrence.
+     */
+    public function testForgedEditIsRefused(): void
+    {
+        $id = $this->createRecurrence();
+
+        $this->client->request('POST', '/recurrence/edit/'.$id, [
+            'recurrence' => $this->fields(['amount' => '999,00']),
+        ], [], ['HTTP_SEC_FETCH_SITE' => 'cross-site']);
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame($this->untouched(), $this->recurrenceRow($id));
+    }
+
+    /**
+     * Choix 6 — modifier une récurrence arrêtée ne la relance pas.
+     */
+    public function testStoppedRecurrenceCanBeEditedAndStaysStopped(): void
+    {
+        $id = $this->createRecurrence(stopped: true);
+
+        $this->submit($this->fields(['amount' => '820,00']), '/recurrence/edit/'.$id);
+
+        self::assertResponseRedirects('/recurrence');
+        $row = $this->recurrenceRow($id);
+        self::assertSame(82000, $row['amount']);
+        self::assertSame('2026-06-01 08:00:00', $row['stopped_at']);
     }
 }

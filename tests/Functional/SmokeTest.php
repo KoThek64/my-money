@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Functional;
 
 use App\Entity\Category;
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
@@ -79,6 +80,7 @@ final class SmokeTest extends WebTestCase
         yield 'liste des récurrences' => ['/recurrence'];
         yield 'récurrence (dépense par défaut)' => ['/recurrence/create'];
         yield 'récurrence de revenu' => ['/recurrence/create/revenu'];
+        yield 'modification d\'une récurrence' => ['/recurrence/edit/%3$s'];
     }
 
     /**
@@ -111,15 +113,24 @@ final class SmokeTest extends WebTestCase
             ->setLabel('Carrefour')
             ->setDate(new \DateTimeImmutable());
 
+        $recurrence = new Recurrence()
+            ->setUser($user)
+            ->setCategory($category)
+            ->setAmount(1599)
+            ->setLabel('Netflix')
+            ->setDayOfMonth(5)
+            ->setLastGeneratedMonth('2026-09');
+
         $entityManager->persist($user);
         $entityManager->persist($category);
         $entityManager->persist($transaction);
+        $entityManager->persist($recurrence);
         $entityManager->flush();
         $entityManager->clear();
 
         $client->loginUser($user);
-        // %1$s : la catégorie, %2$s : la transaction.
-        $client->request('GET', \sprintf($uri, $category->getId(), $transaction->getId()));
+        // %1$s : la catégorie, %2$s : la transaction, %3$s : la récurrence.
+        $client->request('GET', \sprintf($uri, $category->getId(), $transaction->getId(), $recurrence->getId()));
 
         self::assertResponseIsSuccessful();
     }
