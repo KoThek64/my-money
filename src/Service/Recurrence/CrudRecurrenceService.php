@@ -16,7 +16,7 @@ readonly class CrudRecurrenceService
     ) {
     }
 
-    public function create(Recurrence $recurrence): void
+    private function lastHandledMonth(Recurrence $recurrence): string
     {
         $lastHandledMonth = $this->clock->now();
         $dayOfToday = (int) $lastHandledMonth->format('d');
@@ -25,9 +25,40 @@ readonly class CrudRecurrenceService
             $lastHandledMonth = $lastHandledMonth->modify('first day of previous month');
         }
 
-        $recurrence->setLastGeneratedMonth($lastHandledMonth->format('Y-m'));
+        return $lastHandledMonth->format('Y-m');
+    }
+
+    public function create(Recurrence $recurrence): void
+    {
+        $lastHandledMonth = $this->lastHandledMonth($recurrence);
+        $recurrence->setLastGeneratedMonth($lastHandledMonth);
 
         $this->em->persist($recurrence);
+        $this->em->flush();
+    }
+
+    public function stop(Recurrence $recurrence): void
+    {
+        $recurrence->setStoppedAt($recurrence->getStoppedAt() ?? $this->clock->now());
+        $this->em->flush();
+    }
+
+    public function reactivate(Recurrence $recurrence): void
+    {
+        if (!$recurrence->getStoppedAt() instanceof \DateTimeImmutable) {
+            return;
+        }
+
+        $lastHandledMonth = $this->lastHandledMonth($recurrence);
+        $lastGeneratedMonth = $recurrence->getLastGeneratedMonth() ?? throw new \LogicException();
+        $recurrence->setLastGeneratedMonth(max($lastGeneratedMonth, $lastHandledMonth));
+        $recurrence->setStoppedAt(null);
+
+        $this->em->flush();
+    }
+
+    public function edit(): void
+    {
         $this->em->flush();
     }
 }

@@ -12,3 +12,5 @@ framework:
             - delete-category
             - delete-transaction
             - restore-transaction
+            - stop-recurrence
+            - reactivate-recurrence

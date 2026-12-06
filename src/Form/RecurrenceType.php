@@ -38,7 +38,18 @@ class RecurrenceType extends AbstractType
                 'label' => 'recurrence.form.category.label',
                 'class' => Category::class,
                 'choice_label' => 'name',
-                'query_builder' => fn (CategoryRepository $repository): QueryBuilder => $repository->createActiveQueryBuilder($options['type']),
+                'query_builder' => function (CategoryRepository $repository) use ($options): QueryBuilder {
+                    $qb = $repository->createActiveQueryBuilder($options['type']);
+
+                    $recurrence = $options['data'] ?? null;
+                    $current = $recurrence?->getCategory();
+                    if ($current instanceof Category) {
+                        $qb->orWhere('c = :current')
+                            ->setParameter('current', $current);
+                    }
+
+                    return $qb;
+                },
                 'placeholder' => 'recurrence.form.category.placeholder',
             ]);
 
