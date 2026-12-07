@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Service\Transaction;
 
 use App\Entity\Transaction;
+use App\Service\Recurrence\CrudRecurrenceService;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 
@@ -13,6 +14,7 @@ readonly class CrudTransactionService
     public function __construct(
         private EntityManagerInterface $em,
         private ClockInterface $clock,
+        private CrudRecurrenceService $service,
     ) {
     }
 
@@ -24,8 +26,13 @@ readonly class CrudTransactionService
         return $transaction;
     }
 
-    public function create(Transaction $transaction): void
+    public function create(Transaction $transaction, bool $repeatMonthly = false): void
     {
+        if ($repeatMonthly) {
+            $recurrence = $this->service->createFromTransaction($transaction);
+            $transaction->setRecurrence($recurrence);
+        }
+
         $this->em->persist($transaction);
         $this->em->flush();
     }

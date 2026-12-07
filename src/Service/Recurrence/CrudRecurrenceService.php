@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Service\Recurrence;
 
 use App\Entity\Recurrence;
+use App\Entity\Transaction;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Clock\ClockInterface;
 
@@ -35,6 +36,29 @@ readonly class CrudRecurrenceService
 
         $this->em->persist($recurrence);
         $this->em->flush();
+    }
+
+    public function createFromTransaction(Transaction $transaction): Recurrence
+    {
+        $recurrence = new Recurrence();
+        $recurrence->setUser($transaction->getUser())
+            ->setCategory($transaction->getCategory())
+            ->setAmount($transaction->getAmount())
+            ->setLabel($transaction->getLabel());
+
+        $date = $transaction->getDate();
+        if (!$date instanceof \DateTimeImmutable) {
+            throw new \LogicException();
+        }
+        $recurrence->setDayOfMonth((int) $date->format('d'));
+
+        $transactionMonth = $date->format('Y-m');
+        $alreadyTreatedMonth = $this->lastHandledMonth($recurrence);
+        $recurrence->setLastGeneratedMonth(max($transactionMonth, $alreadyTreatedMonth));
+
+        $this->em->persist($recurrence);
+
+        return $recurrence;
     }
 
     public function stop(Recurrence $recurrence): void

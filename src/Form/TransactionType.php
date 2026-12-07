@@ -11,8 +11,11 @@ use App\Repository\CategoryRepository;
 use Doctrine\ORM\QueryBuilder;
 use Symfony\Bridge\Doctrine\Form\Type\EntityType;
 use Symfony\Component\Form\AbstractType;
+use Symfony\Component\Form\Extension\Core\Type\CheckboxType;
 use Symfony\Component\Form\FormBuilderInterface;
 use Symfony\Component\OptionsResolver\OptionsResolver;
+use Symfony\Component\Validator\Constraints\Callback;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
 class TransactionType extends AbstractType
 {
@@ -26,6 +29,17 @@ class TransactionType extends AbstractType
             ->add('label', null, [
                 'label' => 'transaction.form.label',
                 'required' => false,
+                'constraints' => [new Callback(function (?string $label, ExecutionContextInterface $context): void {
+                    $form = $context->getRoot();
+
+                    if (!$form->has('repeatMonthly')) {
+                        return;
+                    }
+
+                    if ($form->get('repeatMonthly')->getData() && null === $label) {
+                        $context->buildViolation('recurrence.label.not_blank')->addViolation();
+                    }
+                })],
             ])
             ->add('date', null, [
                 'label' => 'transaction.form.date',
@@ -50,12 +64,21 @@ class TransactionType extends AbstractType
                 },
                 'placeholder' => 'transaction.form.category.placeholder',
             ]);
+
+        if ($options['repeatable']) {
+            $builder->add('repeatMonthly', CheckboxType::class, [
+                'mapped' => false,
+                'required' => false,
+                'label' => 'recurrence.form.repeat_monthly.label',
+            ]);
+        }
     }
 
     public function configureOptions(OptionsResolver $resolver): void
     {
         $resolver->setDefaults([
             'data_class' => Transaction::class,
+            'repeatable' => false,
         ]);
         $resolver->setRequired('type')->setAllowedTypes('type', MovementKindEnum::class);
     }

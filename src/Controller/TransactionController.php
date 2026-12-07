@@ -48,11 +48,12 @@ final class TransactionController extends AbstractController
         }
         $transaction = $this->service->prepare();
 
-        $form = $this->createForm(TransactionType::class, $transaction, ['type' => $enumType]);
+        $form = $this->createForm(TransactionType::class, $transaction, ['type' => $enumType, 'repeatable' => true]);
         $form->handleRequest($request);
 
         if ($form->isSubmitted() && $form->isValid()) {
-            $this->service->create($transaction);
+            $repeatMonthly = $form->get('repeatMonthly')->getData();
+            $this->service->create($transaction, $repeatMonthly);
 
             return $this->redirectToMonth($transaction);
         }
