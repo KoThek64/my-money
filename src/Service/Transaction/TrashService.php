@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Service\Transaction;
 
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Model\TrashedTransaction;
 use App\Repository\TransactionRepository;
+use App\Service\Recurrence\CrudRecurrenceService;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Uid\Uuid;
@@ -19,6 +21,7 @@ final readonly class TrashService
         private ClockInterface $clock,
         private TransactionRepository $repository,
         private EntityManagerInterface $em,
+        private CrudRecurrenceService $recurrenceService,
     ) {
     }
 
@@ -68,9 +71,14 @@ final readonly class TrashService
         return $this->repository->findOneTrashedSince($id, $limit);
     }
 
-    public function restore(Transaction $transaction): void
+    public function restore(Transaction $transaction, bool $reactivate = false): void
     {
         $transaction->setDeletedAt(null);
+        $recurrence = $transaction->getRecurrence();
+
+        if ($reactivate && $recurrence instanceof Recurrence) {
+            $this->recurrenceService->markAsReactivated($recurrence);
+        }
         $this->em->flush();
     }
 

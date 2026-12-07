@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Service\Transaction\TrashService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
@@ -37,15 +39,21 @@ final class TrashController extends AbstractController
      */
     #[Route('/restore/{id}', name: 'restore', methods: ['POST'])]
     #[IsCsrfTokenValid('restore-transaction')]
-    public function restore(Uuid $id): RedirectResponse
+    public function restore(Request $request, Uuid $id): RedirectResponse
     {
+        $reactivate = $request->request->getBoolean('reactivate');
+
         $trashed = $this->service->findTrashed($id);
         if (!$trashed instanceof Transaction) {
             throw $this->createNotFoundException();
         }
 
-        $this->service->restore($trashed);
-        $this->addFlash('success', 'trash.restore.flash.success');
+        $this->service->restore($trashed, $reactivate);
+        if ($reactivate && $trashed->getRecurrence() instanceof Recurrence) {
+            $this->addFlash('success', 'trash.restore.flash.reactivated');
+        } else {
+            $this->addFlash('success', 'trash.restore.flash.success');
+        }
 
         return $this->redirectToRoute('app_trash_index');
     }

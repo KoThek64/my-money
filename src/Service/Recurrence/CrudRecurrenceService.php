@@ -61,13 +61,18 @@ readonly class CrudRecurrenceService
         return $recurrence;
     }
 
-    public function stop(Recurrence $recurrence): void
+    public function markAsStopped(Recurrence $recurrence): void
     {
         $recurrence->setStoppedAt($recurrence->getStoppedAt() ?? $this->clock->now());
+    }
+
+    public function stop(Recurrence $recurrence): void
+    {
+        $this->markAsStopped($recurrence);
         $this->em->flush();
     }
 
-    public function reactivate(Recurrence $recurrence): void
+    public function markAsReactivated(Recurrence $recurrence): void
     {
         if (!$recurrence->getStoppedAt() instanceof \DateTimeImmutable) {
             return;
@@ -77,7 +82,11 @@ readonly class CrudRecurrenceService
         $lastGeneratedMonth = $recurrence->getLastGeneratedMonth() ?? throw new \LogicException();
         $recurrence->setLastGeneratedMonth(max($lastGeneratedMonth, $lastHandledMonth));
         $recurrence->setStoppedAt(null);
+    }
 
+    public function reactivate(Recurrence $recurrence): void
+    {
+        $this->markAsReactivated($recurrence);
         $this->em->flush();
     }
 

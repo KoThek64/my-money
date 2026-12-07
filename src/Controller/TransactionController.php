@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\Entity\Category;
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Enum\MovementKindEnum;
 use App\Form\TransactionType;
@@ -97,6 +98,9 @@ final class TransactionController extends AbstractController
     public function delete(Transaction $transaction): RedirectResponse
     {
         $this->service->delete($transaction);
+        if ($transaction->getRecurrence() instanceof Recurrence) {
+            $this->addFlash('success', 'transaction.delete.flash.recurrence_stopped');
+        }
 
         return $this->redirectToMonth($transaction);
     }

@@ -55,6 +55,9 @@ transaction:
         category:
             label: Catégorie
             placeholder: Choisis une catégorie
+    delete:
+        flash:
+            recurrence_stopped: Transaction mise à la corbeille. Sa récurrence est arrêtée, elle ne sera plus générée les mois suivants.
 
 recurrence:
     form:
@@ -93,4 +96,5 @@ trash:
         result: '{0} Aucune transaction purgée|{1} Une transaction purgée|]1,Inf[ %count% transactions purgées'
     restore:
         flash:
-            success: 'Transaction restaurée'
+            success: Transaction restaurée
+            reactivated: Transaction restaurée et récurrence réactivée

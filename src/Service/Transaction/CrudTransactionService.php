@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service\Transaction;
 
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Service\Recurrence\CrudRecurrenceService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -44,6 +45,11 @@ readonly class CrudTransactionService
 
     public function delete(Transaction $transaction): void
     {
+        $recurrence = $transaction->getRecurrence();
+        if ($recurrence instanceof Recurrence) {
+            $this->service->markAsStopped($recurrence);
+        }
+
         $transaction->setDeletedAt($this->clock->now());
         $this->em->flush();
     }
