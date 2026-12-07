@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Functional\Transaction;
 
 use App\Entity\Category;
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
@@ -13,11 +14,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
  * RG-7 — supprimer une transaction la met en corbeille : POST uniquement, avec jeton CSRF.
+ * RG-6 — supprimer une occurrence arrête sa récurrence, et l'utilisateur en est prévenu.
  */
 final class TransactionDeleteTest extends WebTestCase
 {
@@ -102,6 +105,44 @@ final class TransactionDeleteTest extends WebTestCase
         return $row['deleted_at'];
     }
 
+    /**
+     * Rattache la transaction à une récurrence active.
+     */
+    private function makeItAnOccurrence(): string
+    {
+        $transaction = $this->entityManager()->find(Transaction::class, $this->transactionId);
+        self::assertInstanceOf(Transaction::class, $transaction);
+        $recurrence = new Recurrence()
+            ->setUser($transaction->getUser())
+            ->setCategory($transaction->getCategory())
+            ->setAmount(1250)
+            ->setLabel('Carrefour')
+            ->setDayOfMonth(10)
+            ->setLastGeneratedMonth('2026-03');
+        $transaction->setRecurrence($recurrence);
+        $this->entityManager()->persist($recurrence);
+        $this->entityManager()->flush();
+        $this->entityManager()->clear();
+
+        return (string) $recurrence->getId();
+    }
+
+    /**
+     * Clés de traduction en attente d'affichage, tous types confondus : lues avant de suivre la redirection.
+     *
+     * @return list<string>
+     */
+    private function flashes(): array
+    {
+        $session = $this->client->getRequest()->getSession();
+        self::assertInstanceOf(FlashBagAwareSessionInterface::class, $session);
+
+        /** @var list<string> $keys */
+        $keys = array_merge(...array_values($session->getFlashBag()->peekAll()));
+
+        return $keys;
+    }
+
     public function testDeletionMovesTheTransactionToTheTrash(): void
     {
         $this->delete('POST', ['_token' => 'csrf-token']);
@@ -181,5 +222,27 @@ final class TransactionDeleteTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(404);
         self::assertSame('2026-03-11 08:00:00', $this->deletedAt());
+    }
+
+    public function testDeletingAnOccurrenceWarnsThatItsRecurrenceIsStopped(): void
+    {
+        $recurrenceId = $this->makeItAnOccurrence();
+
+        $this->delete('POST', ['_token' => 'csrf-token']);
+
+        self::assertResponseRedirects();
+        self::assertNotNull($this->entityManager()->getConnection()->fetchOne(
+            'SELECT stopped_at FROM recurrence WHERE id = ?',
+            [$recurrenceId],
+        ));
+        self::assertContains('transaction.delete.flash.recurrence_stopped', $this->flashes());
+    }
+
+    public function testDeletingASimpleTransactionShowsNoRecurrenceWarning(): void
+    {
+        $this->delete('POST', ['_token' => 'csrf-token']);
+
+        self::assertResponseRedirects();
+        self::assertNotContains('transaction.delete.flash.recurrence_stopped', $this->flashes());
     }
 }

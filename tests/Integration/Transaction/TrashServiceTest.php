@@ -6,6 +6,7 @@ namespace App\Tests\Integration\Transaction;
 
 use App\Doctrine\Filter\OwnerFilter;
 use App\Entity\Category;
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
@@ -21,6 +22,7 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * RG-7 — corbeille : liste, restauration et purge au-delà de 30 jours calendaires.
+ * RG-6b — restaurer une occurrence peut réactiver sa récurrence, sur demande seulement.
  */
 final class TrashServiceTest extends KernelTestCase
 {
@@ -108,6 +110,76 @@ final class TrashServiceTest extends KernelTestCase
         self::assertInstanceOf(Uuid::class, $id);
 
         return $id;
+    }
+
+    /**
+     * Occurrence supprimée le 12/09, ce qui a arrêté sa récurrence.
+     */
+    private function trashedOccurrence(int $dayOfMonth, string $lastGeneratedMonth, ?string $stoppedAt = '2026-09-12 10:00:00', string $date = '2026-09-10'): Recurrence
+    {
+        $recurrence = new Recurrence()
+            ->setUser($this->alice)
+            ->setCategory($this->groceries)
+            ->setAmount(1000)
+            ->setLabel('Abonnement')
+            ->setDayOfMonth($dayOfMonth)
+            ->setLastGeneratedMonth($lastGeneratedMonth)
+            ->setStoppedAt(null === $stoppedAt ? null : new \DateTimeImmutable($stoppedAt));
+        $this->entityManager->persist($recurrence);
+        $this->entityManager->persist(new Transaction()
+            ->setUser($this->alice)
+            ->setCategory($this->groceries)
+            ->setRecurrence($recurrence)
+            ->setAmount(1000)
+            ->setLabel('Abonnement')
+            ->setDate(new \DateTimeImmutable($date))
+            ->setDeletedAt(new \DateTimeImmutable('2026-09-12 10:00:00')));
+        $this->entityManager->flush();
+
+        return $recurrence;
+    }
+
+    /**
+     * Comme le contrôleur : l'occurrence est relue depuis la corbeille.
+     */
+    private function restoreTheOnlyTrashed(?bool $reactivate): void
+    {
+        $this->entityManager->clear();
+        $trash = $this->service->list();
+        self::assertCount(1, $trash);
+        $id = $trash[0]->transaction->getId();
+        self::assertInstanceOf(Uuid::class, $id);
+        $this->entityManager->clear();
+        $transaction = $this->service->findTrashed($id);
+        self::assertInstanceOf(Transaction::class, $transaction);
+
+        if (null === $reactivate) {
+            $this->service->restore($transaction);
+        } else {
+            $this->service->restore($transaction, $reactivate);
+        }
+        $this->entityManager->clear();
+    }
+
+    /**
+     * @return array{last_generated_month: string|null, stopped_at: string|null}
+     */
+    private function recurrenceRow(Recurrence $recurrence): array
+    {
+        /** @var array{last_generated_month: string|null, stopped_at: string|null} $row */
+        $row = $this->entityManager->getConnection()->fetchAssociative(
+            'SELECT last_generated_month, stopped_at FROM recurrence WHERE id = ?',
+            [(string) $recurrence->getId()],
+        );
+
+        return $row;
+    }
+
+    private function trashedCount(): int
+    {
+        return (int) $this->entityManager->getConnection()->fetchOne(
+            'SELECT COUNT(*) FROM transaction WHERE deleted_at IS NOT NULL',
+        );
     }
 
     /**
@@ -346,5 +418,89 @@ final class TrashServiceTest extends KernelTestCase
 
         self::assertTrue($this->exists($id));
         self::assertNull($this->entityManager->find(Transaction::class, $id));
+    }
+
+    public function testRestoreWithReactivationRestartsTheRecurrence(): void
+    {
+        $recurrence = $this->trashedOccurrence(10, '2026-09');
+
+        $this->restoreTheOnlyTrashed(true);
+
+        self::assertSame(0, $this->trashedCount());
+        self::assertNull($this->recurrenceRow($recurrence)['stopped_at']);
+    }
+
+    /**
+     * @return iterable<string, array{bool|null}>
+     */
+    public static function withoutReactivation(): iterable
+    {
+        yield 'paramètre omis' => [null];
+        yield 'false explicite' => [false];
+    }
+
+    #[DataProvider('withoutReactivation')]
+    public function testRestoreWithoutReactivationLeavesTheRecurrenceStopped(?bool $reactivate): void
+    {
+        $recurrence = $this->trashedOccurrence(10, '2026-09');
+
+        $this->restoreTheOnlyTrashed($reactivate);
+
+        self::assertSame(0, $this->trashedCount());
+        self::assertSame(
+            ['last_generated_month' => '2026-09', 'stopped_at' => '2026-09-12 10:00:00'],
+            $this->recurrenceRow($recurrence),
+        );
+    }
+
+    /**
+     * Mêmes règles que la réactivation depuis Gestion › Récurrences (RG-5).
+     *
+     * @return iterable<string, array{string, int, string, string}>
+     */
+    public static function reactivations(): iterable
+    {
+        // Le 10/10 est passé pendant l'arrêt : pas de rattrapage d'octobre.
+        yield 'restaurée le mois suivant, jour passé' => ['2026-10-11 12:00:00', 10, '2026-09-10', '2026-10'];
+        // L'occurrence du 20/09, saisie d'avance, existe : septembre ne doit pas être régénéré.
+        yield 'restaurée le même mois, jour pas encore atteint' => ['2026-09-15 12:00:00', 20, '2026-09-20', '2026-09'];
+    }
+
+    #[DataProvider('reactivations')]
+    public function testReactivationOnRestoreNeitherCatchesUpNorDuplicates(string $now, int $dayOfMonth, string $date, string $expected): void
+    {
+        $recurrence = $this->trashedOccurrence($dayOfMonth, '2026-09', date: $date);
+        self::mockTime($now);
+
+        $this->restoreTheOnlyTrashed(true);
+
+        self::assertSame(['last_generated_month' => $expected, 'stopped_at' => null], $this->recurrenceRow($recurrence));
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function nothingToReactivate(): iterable
+    {
+        yield 'transaction sans récurrence' => [false];
+        yield 'récurrence déjà active' => [true];
+    }
+
+    #[DataProvider('nothingToReactivate')]
+    public function testReactivationIsIgnoredWhenThereIsNothingToReactivate(bool $withActiveRecurrence): void
+    {
+        $recurrence = null;
+        if ($withActiveRecurrence) {
+            $recurrence = $this->trashedOccurrence(20, '2026-09', stoppedAt: null, date: '2026-09-20');
+        } else {
+            $this->transaction('Carrefour', '2026-09-12 10:00:00');
+        }
+
+        $this->restoreTheOnlyTrashed(true);
+
+        self::assertSame(0, $this->trashedCount());
+        if ($recurrence instanceof Recurrence) {
+            self::assertSame(['last_generated_month' => '2026-09', 'stopped_at' => null], $this->recurrenceRow($recurrence));
+        }
     }
 }

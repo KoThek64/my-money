@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Functional\Transaction;
 
 use App\Entity\Category;
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
@@ -14,10 +15,12 @@ use PHPUnit\Framework\Attributes\Group;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
  * RG-7 — écran Corbeille et restauration : POST uniquement, avec jeton CSRF, ses transactions seulement.
+ * RG-6b — à la restauration d'une occurrence, la récurrence n'est réactivée que sur demande (champ reactivate).
  */
 final class TrashTest extends WebTestCase
 {
@@ -88,11 +91,12 @@ final class TrashTest extends WebTestCase
         return $category;
     }
 
-    private function transaction(Category $category, string $label, ?string $deletedAt = null): Uuid
+    private function transaction(Category $category, string $label, ?string $deletedAt = null, ?Recurrence $recurrence = null): Uuid
     {
         $transaction = new Transaction()
             ->setUser($category->getUser())
             ->setCategory($category)
+            ->setRecurrence($recurrence)
             ->setAmount(1250)
             ->setLabel($label)
             ->setDate(new \DateTimeImmutable('2026-09-10'));
@@ -130,6 +134,56 @@ final class TrashTest extends WebTestCase
         self::assertIsArray($row, 'La transaction a disparu de la base.');
 
         return $row['deleted_at'];
+    }
+
+    /**
+     * Occurrence supprimée le 12/09, ce qui a arrêté sa récurrence.
+     *
+     * @return array{Uuid, string}
+     */
+    private function trashedOccurrence(User $owner): array
+    {
+        $owner = $this->entityManager()->find(User::class, $owner->getId());
+        self::assertInstanceOf(User::class, $owner);
+        $category = $this->category($owner);
+        $recurrence = new Recurrence()
+            ->setUser($owner)
+            ->setCategory($category)
+            ->setAmount(1250)
+            ->setLabel('Abonnement')
+            ->setDayOfMonth(10)
+            ->setLastGeneratedMonth('2026-09')
+            ->setStoppedAt(new \DateTimeImmutable('2026-09-12 10:00:00'));
+        $this->entityManager()->persist($recurrence);
+        $this->entityManager()->flush();
+        $id = $this->transaction($category, 'Abonnement', '2026-09-12 10:00:00', $recurrence);
+        $this->entityManager()->clear();
+
+        return [$id, (string) $recurrence->getId()];
+    }
+
+    private function stoppedAt(string $recurrenceId): mixed
+    {
+        return $this->entityManager()->getConnection()->fetchOne(
+            'SELECT stopped_at FROM recurrence WHERE id = ?',
+            [$recurrenceId],
+        );
+    }
+
+    /**
+     * Clés de traduction en attente d'affichage, tous types confondus : lues avant de suivre la redirection.
+     *
+     * @return list<string>
+     */
+    private function flashes(): array
+    {
+        $session = $this->client->getRequest()->getSession();
+        self::assertInstanceOf(FlashBagAwareSessionInterface::class, $session);
+
+        /** @var list<string> $keys */
+        $keys = array_merge(...array_values($session->getFlashBag()->peekAll()));
+
+        return $keys;
     }
 
     public function testRestoreBringsTheTransactionBackAndStaysOnTheTrash(): void
@@ -277,5 +331,57 @@ final class TrashTest extends WebTestCase
         $crawler = $this->client->request('GET', '/history/2026/09');
 
         self::assertCount(1, $crawler->filter('a[href="/trash"]'));
+    }
+
+    public function testRestoreWithReactivateRestartsTheRecurrence(): void
+    {
+        [$id, $recurrenceId] = $this->trashedOccurrence($this->alice);
+
+        $this->restore($id, parameters: ['_token' => 'csrf-token', 'reactivate' => '1']);
+
+        self::assertResponseRedirects('/trash');
+        self::assertNull($this->deletedAt($id));
+        self::assertNull($this->stoppedAt($recurrenceId));
+        self::assertContains('trash.restore.flash.reactivated', $this->flashes());
+        self::assertNotContains('trash.restore.flash.success', $this->flashes());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     */
+    public static function withoutReactivate(): iterable
+    {
+        yield 'champ absent' => [['_token' => 'csrf-token']];
+        yield 'reactivate=0' => [['_token' => 'csrf-token', 'reactivate' => '0']];
+    }
+
+    /**
+     * @param array<string, string> $parameters
+     */
+    #[DataProvider('withoutReactivate')]
+    public function testRestoreWithoutReactivateLeavesTheRecurrenceStopped(array $parameters): void
+    {
+        [$id, $recurrenceId] = $this->trashedOccurrence($this->alice);
+
+        $this->restore($id, parameters: $parameters);
+
+        self::assertResponseRedirects('/trash');
+        self::assertNull($this->deletedAt($id));
+        self::assertSame('2026-09-12 10:00:00', $this->stoppedAt($recurrenceId));
+        self::assertContains('trash.restore.flash.success', $this->flashes());
+        self::assertNotContains('trash.restore.flash.reactivated', $this->flashes());
+    }
+
+    /**
+     * Décision 6 : rien n'a été réactivé, le message ne doit pas le prétendre.
+     */
+    public function testReactivateOnASimpleTransactionShowsTheUsualMessage(): void
+    {
+        $this->restore($this->trashed, parameters: ['_token' => 'csrf-token', 'reactivate' => '1']);
+
+        self::assertResponseRedirects('/trash');
+        self::assertNull($this->deletedAt($this->trashed));
+        self::assertContains('trash.restore.flash.success', $this->flashes());
+        self::assertNotContains('trash.restore.flash.reactivated', $this->flashes());
     }
 }

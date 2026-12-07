@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Integration\Transaction;
 
 use App\Entity\Category;
+use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
@@ -14,10 +15,12 @@ use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+use Symfony\Component\Uid\Uuid;
 
 /**
  * F03 — « répéter chaque mois » à la saisie : la transaction devient la 1ʳᵉ occurrence d'une récurrence.
  * RG-5 — ni rattrapage d'une date passée, ni doublon d'une date à venir.
+ * RG-6 — supprimer une occurrence arrête sa récurrence ; l'historique reste.
  */
 final class CrudTransactionServiceTest extends KernelTestCase
 {
@@ -94,6 +97,61 @@ final class CrudTransactionServiceTest extends KernelTestCase
         );
     }
 
+    private function recurrence(?string $stoppedAt = null): Recurrence
+    {
+        $recurrence = new Recurrence()
+            ->setUser($this->alice)
+            ->setCategory($this->rent)
+            ->setAmount(78000)
+            ->setLabel('Loyer')
+            ->setDayOfMonth(6)
+            ->setLastGeneratedMonth('2026-12')
+            ->setStoppedAt(null === $stoppedAt ? null : new \DateTimeImmutable($stoppedAt));
+        $this->entityManager->persist($recurrence);
+        $this->entityManager->flush();
+
+        return $recurrence;
+    }
+
+    private function transaction(string $date, ?Recurrence $recurrence = null): Uuid
+    {
+        $transaction = new Transaction()
+            ->setUser($this->alice)
+            ->setCategory($this->rent)
+            ->setRecurrence($recurrence)
+            ->setAmount(78000)
+            ->setLabel('Loyer')
+            ->setDate(new \DateTimeImmutable($date));
+        $this->entityManager->persist($transaction);
+        $this->entityManager->flush();
+
+        $id = $transaction->getId();
+        self::assertInstanceOf(Uuid::class, $id);
+
+        return $id;
+    }
+
+    /**
+     * Comme le contrôleur : l'entité est relue depuis la base.
+     */
+    private function delete(Uuid $id): void
+    {
+        $this->entityManager->clear();
+        $transaction = $this->entityManager->find(Transaction::class, $id);
+        self::assertInstanceOf(Transaction::class, $transaction);
+
+        $this->service()->delete($transaction);
+        $this->entityManager->clear();
+    }
+
+    private function stoppedAt(Recurrence $recurrence): mixed
+    {
+        return $this->entityManager->getConnection()->fetchOne(
+            'SELECT stopped_at FROM recurrence WHERE id = ?',
+            [(string) $recurrence->getId()],
+        );
+    }
+
     /**
      * Aujourd'hui : le 06/12/2026. lastGeneratedMonth = max(mois de la transaction, dernier mois déjà traité).
      *
@@ -163,5 +221,74 @@ final class CrudTransactionServiceTest extends KernelTestCase
             ['2026-12-20', '2027-01-20'],
             array_column($this->transactionRows(), 'date'),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function occurrences(): iterable
+    {
+        yield 'occurrence du mois' => ['2026-12-06'];
+        // La spec ne distingue pas : corriger une vieille occurrence arrête aussi la récurrence.
+        yield 'ancienne occurrence' => ['2026-01-06'];
+    }
+
+    #[DataProvider('occurrences')]
+    public function testDeletingAnOccurrenceStopsItsRecurrence(string $date): void
+    {
+        $recurrence = $this->recurrence();
+        $id = $this->transaction($date, $recurrence);
+
+        $this->delete($id);
+
+        self::assertSame('2026-12-06 12:00:00', $this->stoppedAt($recurrence));
+        self::assertSame('2026-12-06 12:00:00', $this->entityManager->getConnection()->fetchOne(
+            'SELECT deleted_at FROM transaction WHERE id = ?',
+            [(string) $id],
+        ));
+    }
+
+    public function testDeletingAnOccurrenceOfAStoppedRecurrenceKeepsTheFirstStopDate(): void
+    {
+        $recurrence = $this->recurrence('2026-11-20 08:00:00');
+        $id = $this->transaction('2026-11-06', $recurrence);
+
+        $this->delete($id);
+
+        self::assertSame('2026-11-20 08:00:00', $this->stoppedAt($recurrence));
+    }
+
+    public function testDeletingAnOccurrenceKeepsTheRecurrenceAndItsHistory(): void
+    {
+        $recurrence = $this->recurrence();
+        $this->transaction('2026-10-06', $recurrence);
+        $november = $this->transaction('2026-11-06', $recurrence);
+        $this->transaction('2026-12-06', $recurrence);
+
+        $this->delete($november);
+
+        $recurrenceId = (string) $recurrence->getId();
+        self::assertSame([$recurrenceId], array_column($this->recurrenceRows(), 'id'));
+        self::assertSame(
+            [
+                ['date' => '2026-10-06', 'recurrence_id' => $recurrenceId, 'trashed' => false],
+                ['date' => '2026-11-06', 'recurrence_id' => $recurrenceId, 'trashed' => true],
+                ['date' => '2026-12-06', 'recurrence_id' => $recurrenceId, 'trashed' => false],
+            ],
+            $this->entityManager->getConnection()->fetchAllAssociative(
+                'SELECT date, recurrence_id, deleted_at IS NOT NULL AS trashed FROM transaction ORDER BY date',
+            ),
+        );
+    }
+
+    public function testDeletingASimpleTransactionStopsNoRecurrence(): void
+    {
+        $recurrence = $this->recurrence();
+        $this->transaction('2026-12-06', $recurrence);
+        $simple = $this->transaction('2026-12-05');
+
+        $this->delete($simple);
+
+        self::assertNull($this->stoppedAt($recurrence));
     }
 }
