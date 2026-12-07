@@ -38,3 +38,6 @@ Thumbs.db
 
 # Outils qualité (caches)
 /.phpstan.cache/
+
+# Claude
+.claude
