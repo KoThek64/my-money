@@ -184,6 +184,16 @@ final class TransactionFormTest extends WebTestCase
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    private function recurrenceRows(): array
+    {
+        return $this->entityManager()->getConnection()->fetchAllAssociative(
+            'SELECT id, user_id, category_id, amount, label, day_of_month FROM recurrence',
+        );
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function onlyRow(): array
@@ -234,6 +244,7 @@ final class TransactionFormTest extends WebTestCase
         self::assertSame((string) $this->user->getId(), $row['user_id']);
         self::assertNull($row['recurrence_id']);
         self::assertNull($row['deleted_at']);
+        self::assertSame([], $this->recurrenceRows());
     }
 
     /**
@@ -423,6 +434,69 @@ final class TransactionFormTest extends WebTestCase
     }
 
     /**
+     * F03 — « répéter chaque mois » : la transaction saisie devient la 1ʳᵉ occurrence d'une récurrence,
+     * au jour de sa date. Le mois de départ est vérifié dans CrudTransactionServiceTest.
+     */
+    #[DataProvider('creationTabs')]
+    public function testRepeatedCreationCreatesARecurrenceLinkedToTheTransaction(string $uri, string $type): void
+    {
+        $category = 'revenu' === $type ? $this->createCategory('Salaire', MovementKindEnum::REVENU) : $this->groceries;
+
+        $this->submit($uri, $this->fields(['category' => (string) $category, 'repeatMonthly' => '1']));
+
+        self::assertResponseRedirects();
+        $recurrences = $this->recurrenceRows();
+        self::assertCount(1, $recurrences);
+        self::assertSame((string) $this->user->getId(), $recurrences[0]['user_id']);
+        self::assertSame((string) $category, $recurrences[0]['category_id']);
+        self::assertSame(1299, $recurrences[0]['amount']);
+        self::assertSame('Boulangerie', $recurrences[0]['label']);
+        self::assertSame(15, $recurrences[0]['day_of_month']);
+        self::assertSame($recurrences[0]['id'], $this->onlyRow()['recurrence_id']);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function invalidRepeatedCreations(): iterable
+    {
+        yield 'montant nul' => ['zero'];
+        yield 'catégorie archivée' => ['archived'];
+    }
+
+    /**
+     * Tout ou rien : une saisie refusée ne laisse pas de récurrence orpheline.
+     */
+    #[DataProvider('invalidRepeatedCreations')]
+    public function testInvalidRepeatedCreationCreatesNothing(string $scenario): void
+    {
+        $fields = match ($scenario) {
+            'zero' => ['amount' => '0'],
+            'archived' => ['category' => (string) $this->createCategory('Ancienne salle de sport', archived: true)],
+            default => throw new \LogicException($scenario),
+        };
+
+        $this->submit('/transaction/create', $this->fields([...$fields, 'repeatMonthly' => '1']));
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame([], $this->rows());
+        self::assertSame([], $this->recurrenceRows());
+    }
+
+    /**
+     * Le libellé est facultatif pour une transaction, obligatoire pour une récurrence.
+     */
+    #[DataProvider('blankLabels')]
+    public function testRepeatedCreationRequiresALabel(string $label): void
+    {
+        $this->submit('/transaction/create', $this->fields(['label' => $label, 'repeatMonthly' => '1']));
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame([], $this->rows());
+        self::assertSame([], $this->recurrenceRows());
+    }
+
+    /**
      * RG-3 — la date est pré-remplie à aujourd'hui, modifiable.
      */
     #[Group('template')]
@@ -447,6 +521,32 @@ final class TransactionFormTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(422);
         self::assertSelectorTextContains('body', 'Le montant saisi n\'est pas valide');
+    }
+
+    /**
+     * F03 — la case n'existe qu'à la création : en modification, on créerait une récurrence en cachette.
+     */
+    #[Group('template')]
+    public function testRepeatCheckboxIsOfferedOnCreationOnly(): void
+    {
+        $id = $this->createTransaction();
+
+        $creation = $this->client->request('GET', '/transaction/create');
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $creation->filter('input[type="checkbox"][name="transaction[repeatMonthly]"]'));
+
+        $edition = $this->client->request('GET', '/transaction/edit/'.$id);
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $edition->filter('[name="transaction[repeatMonthly]"]'));
+    }
+
+    #[Group('template')]
+    public function testRepeatedCreationWithoutLabelShowsTheFrenchMessage(): void
+    {
+        $this->submit('/transaction/create', $this->fields(['label' => '', 'repeatMonthly' => '1']));
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSelectorTextContains('body', 'Merci de saisir un libellé');
     }
 
     /**
@@ -639,5 +739,19 @@ final class TransactionFormTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(422);
         self::assertSame(1250, $this->row($id)['amount']);
+    }
+
+    /**
+     * F03 — « répéter chaque mois » n'existe qu'à la création.
+     */
+    public function testRepeatCannotBeSubmittedOnEdit(): void
+    {
+        $id = $this->createTransaction();
+
+        $this->submit('/transaction/edit/'.$id, $this->fields(['amount' => '20,00', 'repeatMonthly' => '1']));
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSame(1250, $this->row($id)['amount']);
+        self::assertSame([], $this->recurrenceRows());
     }
 }
