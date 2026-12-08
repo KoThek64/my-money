@@ -23,3 +23,10 @@ services:
 
     # add more service definitions when explicit configuration is needed
     # please note that last definitions always *replace* previous ones
+
+# Provisoire : SavingsService n'est encore injecté nulle part (#10/#12), le conteneur le retirerait.
+when@test:
+    services:
+        App\Service\Transaction\SavingsService:
+            autowire: true
+            public: true

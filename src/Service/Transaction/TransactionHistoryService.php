@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Service\Transaction;
 
-use App\Entity\Category;
 use App\Entity\Transaction;
 use App\Enum\MovementKindEnum;
 use App\Model\DayHistory;
@@ -17,6 +16,7 @@ final readonly class TransactionHistoryService
     public function __construct(
         private TransactionRepository $repository,
         private ClockInterface $clock,
+        private SignedAmountService $amountService,
     ) {
     }
 
@@ -34,51 +34,13 @@ final readonly class TransactionHistoryService
 
         $days = $this->groupByDay($displayed);
 
-        $expense = 0;
-        $income = 0;
-        foreach ($transactions as $transaction) {
-            $signedAmount = $this->signedAmount($transaction);
-            if ($signedAmount < 0) {
-                $expense -= $signedAmount;
-            } elseif ($signedAmount > 0) {
-                $income += $signedAmount;
-            }
-        }
+        $totals = $this->amountService->totals($transactions);
+        $expense = $totals->expenses;
+        $income = $totals->incomes;
 
         $balance = $income - $expense;
 
         return new MonthHistory($first, $expense, $income, $balance, $days);
-    }
-
-    private function signedAmount(Transaction $transaction): int
-    {
-        $date = $transaction->getDate();
-        if (!$date instanceof \DateTimeImmutable) {
-            return 0;
-        }
-        $today = $this->clock->now();
-
-        if ($date->format('Y-m-d') > $today->format('Y-m-d')) {
-            return 0;
-        }
-
-        $amount = $transaction->getAmount();
-        if (null === $amount) {
-            return 0;
-        }
-
-        $category = $transaction->getCategory();
-
-        if (!$category instanceof Category) {
-            return 0;
-        }
-
-        $type = $category->getType();
-        if (MovementKindEnum::DEPENSE === $type) {
-            return -$amount;
-        }
-
-        return $amount;
     }
 
     /**
@@ -104,7 +66,7 @@ final readonly class TransactionHistoryService
         foreach ($byDate as $key => $dayTransactions) {
             $totalDay = 0;
             foreach ($dayTransactions as $transaction) {
-                $totalDay += $this->signedAmount($transaction);
+                $totalDay += $this->amountService->signedAmount($transaction);
             }
             $dayHistory = new DayHistory(new \DateTimeImmutable($key), $dayTransactions, $totalDay);
             $days[] = $dayHistory;

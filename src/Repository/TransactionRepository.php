@@ -119,4 +119,22 @@ class TransactionRepository extends ServiceEntityRepository
 
         return array_values(array_map($toString, $ids));
     }
+
+    /**
+     * @throws \DateMalformedStringException
+     */
+    public function findFirstDateUntil(\DateTimeImmutable $today): ?\DateTimeImmutable
+    {
+        $result = $this->createQueryBuilder('t')
+            ->select('MIN(t.date)')
+            ->where('t.date <= :today')
+            ->setParameter('today', $today, Types::DATE_IMMUTABLE)
+            ->getQuery()->getSingleScalarResult();
+
+        if (is_string($result)) {
+            return new \DateTimeImmutable($result);
+        }
+
+        return null;
+    }
 }
