@@ -31,7 +31,7 @@ class EnumTranslationTest extends KernelTestCase
             MovementKindEnum::DEPENSE->name => 'Dépense',
             MovementKindEnum::REVENU->name => 'Revenu',
             GoalScopeEnum::DEPENSE_GLOBALE->name => 'Dépense globale',
-            GoalScopeEnum::DEPENSE_CATEGORIE->name => 'Dépense catégorie',
+            GoalScopeEnum::DEPENSE_CATEGORIE->name => 'Dépense par catégorie',
             GoalScopeEnum::EPARGNE->name => 'Épargne',
         ];
 

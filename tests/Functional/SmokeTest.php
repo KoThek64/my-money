@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Tests\Functional;
 
 use App\Entity\Category;
+use App\Entity\Goal;
 use App\Entity\Recurrence;
 use App\Entity\Transaction;
 use App\Entity\User;
+use App\Enum\GoalScopeEnum;
 use App\Enum\MovementKindEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -81,6 +83,9 @@ final class SmokeTest extends WebTestCase
         yield 'récurrence (dépense par défaut)' => ['/recurrence/create'];
         yield 'récurrence de revenu' => ['/recurrence/create/revenu'];
         yield 'modification d\'une récurrence' => ['/recurrence/edit/%3$s'];
+        yield 'liste des objectifs' => ['/goal'];
+        yield 'création d\'un objectif' => ['/goal/create'];
+        yield 'modification d\'un objectif' => ['/goal/edit/%4$s'];
     }
 
     /**
@@ -121,16 +126,22 @@ final class SmokeTest extends WebTestCase
             ->setDayOfMonth(5)
             ->setLastGeneratedMonth('2026-09');
 
+        $goal = new Goal()
+            ->setUser($user)
+            ->setType(GoalScopeEnum::DEPENSE_GLOBALE)
+            ->setAmount(180000);
+
         $entityManager->persist($user);
         $entityManager->persist($category);
         $entityManager->persist($transaction);
         $entityManager->persist($recurrence);
+        $entityManager->persist($goal);
         $entityManager->flush();
         $entityManager->clear();
 
         $client->loginUser($user);
-        // %1$s : la catégorie, %2$s : la transaction, %3$s : la récurrence.
-        $client->request('GET', \sprintf($uri, $category->getId(), $transaction->getId(), $recurrence->getId()));
+        // %1$s : la catégorie, %2$s : la transaction, %3$s : la récurrence, %4$s : l'objectif.
+        $client->request('GET', \sprintf($uri, $category->getId(), $transaction->getId(), $recurrence->getId(), $goal->getId()));
 
         self::assertResponseIsSuccessful();
     }

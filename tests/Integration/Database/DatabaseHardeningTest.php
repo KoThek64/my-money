@@ -14,7 +14,7 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * Verrouille en base les garanties qu'un `make:migration` à l'aveugle ferait sauter :
- * CHECK amount > 0 et jour de 1 à 31, CASCADE des FK user_id, SET NULL / RESTRICT des autres FK, unicité des objectifs.
+ * CHECK amount > 0 et jour de 1 à 31, CASCADE des FK user_id, SET NULL / RESTRICT / CASCADE des autres FK, unicité et cohérence des objectifs.
  */
 final class DatabaseHardeningTest extends KernelTestCase
 {
@@ -301,19 +301,51 @@ final class DatabaseHardeningTest extends KernelTestCase
 
     /**
      * Filet de sécurité : l'appli archive une catégorie ciblée par un objectif, mais
-     * si elle disparaît quand même, l'objectif survit sans catégorie.
+     * si elle disparaît quand même, son objectif part avec elle (un plafond sans catégorie n'a pas de sens).
      */
-    public function testDeletingACategoryKeepsItsGoal(): void
+    public function testDeletingACategoryDeletesItsGoal(): void
     {
         $connection = self::connection();
         $connection->executeStatement('DELETE FROM "user"');
         $userId = $this->insertUser($connection);
         $categoryId = $this->insertCategory($connection, $userId);
         $this->insertGoal($connection, $userId, 'depense_categorie', $categoryId);
+        $this->insertGoal($connection, $userId, 'depense_globale', null);
 
         $connection->executeStatement('DELETE FROM category WHERE id = ?', [$categoryId]);
 
-        self::assertSame([null], $connection->fetchFirstColumn('SELECT category_id FROM goal'));
+        self::assertSame(['depense_globale'], $connection->fetchFirstColumn('SELECT type FROM goal'));
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function inconsistentGoalProvider(): iterable
+    {
+        yield 'portée « catégorie » sans catégorie' => ['depense_categorie', false];
+        yield 'dépense globale avec une catégorie' => ['depense_globale', true];
+        yield 'épargne avec une catégorie' => ['epargne', true];
+    }
+
+    /**
+     * RG-10 — une catégorie si et seulement si la portée est « catégorie », même si l'appli se trompe.
+     * Les combinaisons valides sont déjà insérées par les tests d'unicité ci-dessus.
+     */
+    #[DataProvider('inconsistentGoalProvider')]
+    public function testGoalScopeAndCategoryMustMatch(string $scope, bool $withCategory): void
+    {
+        $connection = self::connection();
+        $connection->executeStatement('DELETE FROM "user"');
+        $userId = $this->insertUser($connection);
+        $categoryId = $withCategory ? $this->insertCategory($connection, $userId) : null;
+
+        try {
+            $this->insertGoal($connection, $userId, $scope, $categoryId);
+            self::fail(\sprintf('La base a accepté un objectif « %s » incohérent.', $scope));
+        } catch (DriverException $exception) {
+            // 23514 : violation d'un CHECK dans PostgreSQL.
+            self::assertSame('23514', $exception->getSQLState());
+        }
     }
 
     /**
