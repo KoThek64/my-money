@@ -14,3 +14,4 @@ framework:
             - restore-transaction
             - stop-recurrence
             - reactivate-recurrence
+            - delete-goal

@@ -9,6 +9,7 @@ use App\Trait\Timestampable;
 use Doctrine\ORM\Mapping as ORM;
 use Symfony\Bridge\Doctrine\Types\UuidType;
 use Symfony\Component\Uid\Uuid;
+use Symfony\Component\Validator\Constraints as Assert;
 
 #[ORM\Entity(repositoryClass: GoalRepository::class)]
 // RG-10 — un seul objectif par portée. Deux index partiels plutôt qu'un
@@ -31,13 +32,17 @@ class Goal implements OwnedByUser
     private ?User $user = null;
 
     #[ORM\Column(enumType: GoalScopeEnum::class)]
+    #[Assert\NotNull(message: 'goal.type.not_null')]
     private ?GoalScopeEnum $type = null;
 
     #[ORM\ManyToOne]
-    #[ORM\JoinColumn(nullable: true, onDelete: 'SET NULL')]
+    #[ORM\JoinColumn(nullable: true, onDelete: 'CASCADE')]
     private ?Category $category = null;
 
     #[ORM\Column]
+    #[Assert\NotNull(message: 'goal.amount.not_null')]
+    #[Assert\Positive(message: 'goal.amount.positive')]
+    #[Assert\LessThanOrEqual(value: 2147483647, message: 'goal.amount.less_than_or_equal')]
     private ?int $amount = null;
 
     public function getId(): ?Uuid
@@ -62,7 +67,7 @@ class Goal implements OwnedByUser
         return $this->type;
     }
 
-    public function setType(GoalScopeEnum $type): static
+    public function setType(?GoalScopeEnum $type): static
     {
         $this->type = $type;
 
@@ -86,7 +91,7 @@ class Goal implements OwnedByUser
         return $this->amount;
     }
 
-    public function setAmount(int $amount): static
+    public function setAmount(?int $amount): static
     {
         $this->amount = $amount;
 

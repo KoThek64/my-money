@@ -50,3 +50,15 @@ recurrence:
         not_in_range: 'Merci de saisir un numéro de jour compris entre {{ min }} et {{ max }}'
         form:
             invalid_message: Merci de rentrer un jour du mois valide
+goal:
+    amount:
+        invalid: Le montant saisi n'est pas valide
+        not_null: Merci de saisir un montant
+        positive: Merci de saisir un montant positif
+        less_than_or_equal: Merci de saisir un montant plus petit ou égal à 21 474 836,47 €
+    type:
+        not_null: Merci de choisir un type d'objectif
+        unique: Tu as déjà un objectif de ce type
+    category:
+        required: Merci de choisir une catégorie pour ce type d'objectif
+        not_allowed: Ce type d'objectif ne porte pas sur une catégorie

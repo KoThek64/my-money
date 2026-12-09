@@ -74,6 +74,14 @@ recurrence:
         result: '{0} Aucune transaction générée|{1} Une transaction générée|]1,Inf[ %count% transactions générées'
         locked: La génération des récurrences est déjà en cours
 
+goal:
+    form:
+        type: Type d'objectif
+        amount: Montant
+        category:
+            label: Catégorie
+            placeholder: Choisis une catégorie
+
 login:
     title: Connexion
     email: Email
@@ -88,7 +96,7 @@ enum:
         revenu: Revenu
     goal_scope:
         depense_globale: Dépense globale
-        depense_categorie: Dépense catégorie
+        depense_categorie: Dépense par catégorie
         epargne: Épargne
 
 trash:
