@@ -10,6 +10,7 @@ use App\Entity\Transaction;
 use App\Entity\User;
 use App\Enum\MovementKindEnum;
 use App\Model\CategoryExpense;
+use App\Model\CumulativeExpenses;
 use App\Model\MonthlyTotals;
 use App\Model\Totals;
 use App\Service\Stats\StatsService;
@@ -22,6 +23,7 @@ use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 /**
  * F05 — camembert : dépenses du mois par catégorie, de la plus grosse à la plus petite.
  * F05 / F06 / RG-9 — barres entrées/dépenses par mois et moyennes de référence hors mois en cours.
+ * F06 / RG-9 — dépenses cumulées jour par jour, mois en cours contre mois précédent.
  */
 final class StatsServiceTest extends KernelTestCase
 {
@@ -198,6 +200,21 @@ final class StatsServiceTest extends KernelTestCase
         self::assertInstanceOf(Totals::class, $average);
 
         return [$average->incomes, $average->expenses];
+    }
+
+    private function cumulative(): CumulativeExpenses
+    {
+        $this->entityManager->clear();
+
+        return $this->service->cumulativeExpenses();
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function repeat(int $value, int $days): array
+    {
+        return array_values(array_fill(0, $days, $value));
     }
 
     public function testMonthWithoutExpenseGivesAnEmptyList(): void
@@ -572,5 +589,160 @@ final class StatsServiceTest extends KernelTestCase
         $this->transaction('2026-08-10', 1000);
 
         self::assertSame([0, 1000], $this->averageOf());
+    }
+
+    /**
+     * Choix C / E / H — sans dépense : deux courbes plates à 0, aujourd'hui inclus.
+     */
+    public function testCumulativeWithoutExpenseIsFlatAtZero(): void
+    {
+        $cumulative = $this->cumulative();
+
+        self::assertSame('2026-09-01', $cumulative->month->format('Y-m-d'));
+        self::assertSame($this->repeat(0, 15), $cumulative->current);
+        self::assertSame($this->repeat(0, 31), $cumulative->previous);
+        self::assertSame(0, $cumulative->difference);
+    }
+
+    /**
+     * Choix B / E — un jour sans dépense garde le cumul de la veille ; mois précédent vide = 0.
+     */
+    public function testCumulativeAddsUpDayByDay(): void
+    {
+        $this->transaction('2026-09-03', 1000);
+        $this->transaction('2026-09-03', 500);
+        $this->transaction('2026-09-10', 2000);
+
+        $cumulative = $this->cumulative();
+
+        self::assertSame([0, 0, ...$this->repeat(1500, 7), ...$this->repeat(3500, 6)], $cumulative->current);
+        self::assertSame($this->repeat(0, 31), $cumulative->previous);
+        self::assertSame(3500, $cumulative->difference);
+    }
+
+    /**
+     * Choix C / RG-3b — du 1er à aujourd'hui inclus, sans le mois d'avant ni le futur.
+     */
+    public function testCurrentMonthStopsAtToday(): void
+    {
+        $this->transaction('2026-08-31', 700);
+        $this->transaction('2026-09-01', 100);
+        $this->transaction('2026-09-15', 200);
+        $this->transaction('2026-09-16', 9000);
+
+        self::assertSame([...$this->repeat(100, 14), 300], $this->cumulative()->current);
+    }
+
+    /**
+     * Choix C — le mois précédent est tracé du 1er au dernier jour.
+     */
+    public function testPreviousMonthCoversTheWholeMonth(): void
+    {
+        $this->transaction('2026-07-31', 9000);
+        $this->transaction('2026-08-01', 100);
+        $this->transaction('2026-08-31', 200);
+        $this->transaction('2026-09-01', 9000);
+
+        self::assertSame([...$this->repeat(100, 30), 300], $this->cumulative()->previous);
+    }
+
+    /**
+     * Choix D — écart au même jour : négatif quand on a moins dépensé.
+     */
+    public function testDifferenceComparesTheSameDay(): void
+    {
+        $this->transaction('2026-08-10', 5000);
+        $this->transaction('2026-08-20', 9000);
+        $this->transaction('2026-09-05', 2000);
+
+        self::assertSame(-3000, $this->cumulative()->difference);
+    }
+
+    /**
+     * Choix D — le 31 mars se compare au dernier jour de février.
+     */
+    public function testDifferenceOnADayMissingFromThePreviousMonth(): void
+    {
+        $this->transaction('2027-02-10', 2000);
+        $this->transaction('2027-02-28', 1000);
+        $this->transaction('2027-03-31', 500);
+
+        self::mockTime('2027-03-31 12:00:00');
+
+        $cumulative = $this->cumulative();
+
+        self::assertSame([...$this->repeat(0, 9), ...$this->repeat(2000, 18), 3000], $cumulative->previous);
+        self::assertSame([...$this->repeat(0, 30), 500], $cumulative->current);
+        self::assertSame(-2500, $cumulative->difference);
+    }
+
+    /**
+     * Choix G — en janvier, le mois précédent est décembre de l'année d'avant.
+     */
+    public function testCumulativeCrossesTheYear(): void
+    {
+        $this->transaction('2026-12-31', 400);
+
+        self::mockTime('2027-01-10 12:00:00');
+
+        $cumulative = $this->cumulative();
+
+        self::assertSame('2027-01-01', $cumulative->month->format('Y-m-d'));
+        self::assertSame([...$this->repeat(0, 30), 400], $cumulative->previous);
+        self::assertSame($this->repeat(0, 10), $cumulative->current);
+    }
+
+    /**
+     * Choix A / RG-9 — seules les dépenses sont cumulées.
+     */
+    public function testCumulativeLeavesIncomesOut(): void
+    {
+        $this->income('2026-08-02', 200000);
+        $this->income('2026-09-02', 200000);
+
+        $cumulative = $this->cumulative();
+
+        self::assertSame($this->repeat(0, 15), $cumulative->current);
+        self::assertSame($this->repeat(0, 31), $cumulative->previous);
+    }
+
+    /**
+     * RG-7 — la corbeille ne compte dans aucune des deux courbes.
+     */
+    public function testCumulativeIgnoresTrash(): void
+    {
+        $this->transaction('2026-08-10', 5000, trashed: true);
+        $this->transaction('2026-09-03', 1000, trashed: true);
+
+        $cumulative = $this->cumulative();
+
+        self::assertSame($this->repeat(0, 15), $cumulative->current);
+        self::assertSame($this->repeat(0, 31), $cumulative->previous);
+    }
+
+    /**
+     * RG-1 — les dépenses de Bob n'entrent pas dans les courbes d'Alice.
+     */
+    public function testCumulativeIgnoresOtherAccounts(): void
+    {
+        $bob = $this->user('bob@my-money.test');
+        $bobGroceries = $this->category('Courses de Bob', owner: $bob);
+        $this->transaction('2026-08-10', 5000, $bobGroceries);
+        $this->transaction('2026-09-03', 1000, $bobGroceries);
+
+        $cumulative = $this->cumulative();
+
+        self::assertSame($this->repeat(0, 15), $cumulative->current);
+        self::assertSame($this->repeat(0, 31), $cumulative->previous);
+    }
+
+    /**
+     * Choix A — une catégorie archivée garde ses dépenses dans le cumul.
+     */
+    public function testCumulativeIncludesArchivedCategories(): void
+    {
+        $this->transaction('2026-09-03', 1000, $this->category('Ancienne', archived: true));
+
+        self::assertSame([0, 0, ...$this->repeat(1000, 13)], $this->cumulative()->current);
     }
 }
