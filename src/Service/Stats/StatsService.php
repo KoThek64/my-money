@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Service\Stats;
 
 use App\Entity\Category;
+use App\Entity\Transaction;
 use App\Model\CategoryExpense;
+use App\Model\CumulativeExpenses;
 use App\Model\MonthlyTotals;
 use App\Model\Totals;
 use App\Repository\TransactionRepository;
@@ -24,6 +26,48 @@ final readonly class StatsService
     private function monthNumber(\DateTimeImmutable $date): int
     {
         return (int) $date->format('Y') * 12 + (int) $date->format('n');
+    }
+
+    /**
+     * @param array<string, list<Transaction>> $days
+     *
+     * @return list<int>
+     *
+     * @throws \DateMalformedStringException
+     */
+    private function cumulate(array $days, \DateTimeImmutable $from, \DateTimeImmutable $to): array
+    {
+        $sum = 0;
+        $result = [];
+        $day = $from;
+
+        while ($day->format('Y-m-d') <= $to->format('Y-m-d')) {
+            $sum += $this->amountService->totals($days[$day->format('Y-m-d')] ?? [])->expenses;
+            $result[] = $sum;
+            $day = $day->modify('+1 day');
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<Transaction> $transactions
+     *
+     * @return array<string, list<Transaction>>
+     */
+    private function groupByDate(array $transactions, string $format): array
+    {
+        $groups = [];
+        foreach ($transactions as $transaction) {
+            $date = $transaction->getDate();
+            if (!$date instanceof \DateTimeImmutable) {
+                continue;
+            }
+
+            $groups[$date->format($format)][] = $transaction;
+        }
+
+        return $groups;
     }
 
     /**
@@ -76,15 +120,7 @@ final readonly class StatsService
         $last = $first->setDate($year, 12, 31);
         $transactions = $this->transactionRepository->findBetween($first, $last);
 
-        $months = [];
-        foreach ($transactions as $transaction) {
-            $date = $transaction->getDate();
-            if (!$date instanceof \DateTimeImmutable) {
-                continue;
-            }
-
-            $months[$date->format('Y-m')][] = $transaction;
-        }
+        $months = $this->groupByDate($transactions, 'Y-m');
 
         $result = [];
         $month = $first;
@@ -127,5 +163,30 @@ final readonly class StatsService
         $totals = $this->amountService->totals($transactions);
 
         return new Totals((int) round($totals->incomes / $count), (int) round($totals->expenses / $count));
+    }
+
+    /**
+     * @throws \DateMalformedStringException
+     */
+    public function cumulativeExpenses(): CumulativeExpenses
+    {
+        $today = $this->clock->now();
+        $month = $today->modify('first day of this month');
+
+        $previousFirst = $month->modify('-1 month');
+        $previousLast = $month->modify('-1 day');
+
+        $transactions = $this->transactionRepository->findBetween($previousFirst, $today);
+        $days = $this->groupByDate($transactions, 'Y-m-d');
+
+        $current = $this->cumulate($days, $month, $today);
+        $previous = $this->cumulate($days, $previousFirst, $previousLast);
+
+        $day = min(count($current), count($previous));
+
+        $spent = $current[count($current) - 1];
+        $spentLastMonth = $previous[$day - 1];
+
+        return new CumulativeExpenses($month, $current, $previous, $spent - $spentLastMonth);
     }
 }
